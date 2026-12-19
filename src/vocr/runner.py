@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from vocr import context, gitops, guards, ui
+from vocr import backends, context, gitops, guards, ui
 from vocr.backends import (
     extract_json_object,
     planner_backend,
@@ -255,12 +255,21 @@ def parallel_hint(ctx: Ctx, tasks: list[Task]) -> str:
     ready = guards.ready_tasks(tasks)
     if not ready:
         return "Keine Task ist bereit (Abhaengigkeiten muessen erst promotet werden)."
-    workers = worker_count(ctx, len(ready))
     if len(ready) == 1:
         return "1 Task bereit, laeuft mit 1 Worker."
+    files = context.tracked_files(ctx.paths)
+    disjoint: list[Task] = []
+    for task in ready:
+        if all(not guards.claims_overlap(task.scope, other.scope, files) for other in disjoint):
+            disjoint.append(task)
+    later = len(ready) - len(disjoint)
+    suffix = f" {later} weitere ueberlappen im Scope und laufen danach." if later else ""
+    if len(disjoint) == 1:
+        return f"{len(ready)} Tasks bereit, Scopes ueberlappen: laufen nacheinander.{suffix}"
+    workers = worker_count(ctx, len(disjoint))
     return (
-        f"{len(ready)} Tasks bereit und konfliktfrei, laufen mit {workers} Worker(n) parallel "
-        f"(~{100 - 100 // workers}% schneller, je Worker eigener Kontext => mehr Token gesamt)."
+        f"{len(disjoint)} Tasks konfliktfrei, laufen mit {workers} Worker(n) parallel "
+        f"(je Worker eigener Kontext => mehr Token gesamt).{suffix}"
     )
 
 
@@ -394,6 +403,8 @@ def run_task(ctx: Ctx, task: Task) -> Task:
     resolve_rounds = 0
     resolved_question_sets: set[tuple[str, ...]] = set()
     for attempt_index in range(max_attempts):
+        if backends.STOP.is_set():
+            raise VocrError("Lauf abgebrochen.")
         attempt = task.attempts + 1
         task = ctx.ledger.update_task(task.id, attempts=attempt)
         contract = contract_for(ctx, task, baseline=baseline, feedback=feedback)
@@ -584,8 +595,12 @@ def run_many(ctx: Ctx, tasks: list[Task], workers: int | None = None) -> list[Ta
                     futures.append(pool.submit(_safe_run, ctx, task))
                     if index == 0 and len(tasks) > 1:
                         time.sleep(WARMUP_STAGGER)
-                for future in concurrent.futures.as_completed(futures):
-                    results.append(future.result())
+                try:
+                    for future in concurrent.futures.as_completed(futures):
+                        results.append(future.result())
+                except BaseException:
+                    backends.STOP.set()  # siblings stop their CLIs and start no new calls
+                    raise
             return results
         finally:
             ctx.echo = original_echo
@@ -605,9 +620,21 @@ def _safe_run(ctx: Ctx, task: Task) -> Task:
 
 
 def recover_stale(ctx: Ctx) -> list[str]:
-    """Tasks left 'running' by a killed vocr process become blocked (retryable)."""
+    """Tasks left 'running' by a killed vocr process become blocked (retryable).
+
+    Orphaned worker CLIs of that process are killed first, then the half-done
+    worktree is reset so nothing unreviewed lingers.
+    """
+    killed = backends.kill_orphans(ctx.paths.home / "workers")
+    if killed:
+        ctx.echo(f"{killed} verwaiste Worker-Prozess(e) beendet.", color="yellow")
     stale = [t for t in ctx.ledger.tasks() if t.status == TaskStatus.running]
     for task in stale:
+        if task.worktree and Path(task.worktree).exists():
+            try:
+                gitops.reset_clean(Path(task.worktree))
+            except VocrError:
+                pass
         ctx.ledger.update_task(task.id, status=TaskStatus.blocked)
     return [t.id for t in stale]
 
@@ -820,12 +847,15 @@ class RunLock:
         self.handle = handle
         _HELD[str(path)] = handle
         self.ctx.paths.run_pid.write_text(str(os.getpid()), encoding="utf-8")
+        backends.STOP.clear()
+        backends.PID_DIR = self.ctx.paths.home / "workers"
         return self
 
     def __exit__(self, *exc: object) -> None:
         if self.handle is None:
             return
         _HELD.pop(str(_lock_path(self.ctx)), None)
+        backends.PID_DIR = None
         try:
             self.ctx.paths.run_pid.unlink(missing_ok=True)
         except OSError:

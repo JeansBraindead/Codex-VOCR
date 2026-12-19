@@ -234,7 +234,7 @@ def codex_install(env: HostEnv) -> HostResult:
     path = env.codex_config
     command, args = env.server_command()
     server_env = env.server_env()
-    raw = path.read_bytes().decode("utf-8") if path.exists() else ""
+    raw = path.read_bytes().decode("utf-8-sig") if path.exists() else ""
     current = _codex_entry(_parse_toml(raw, path))
     if (
         current
@@ -260,7 +260,7 @@ def codex_remove(env: HostEnv) -> HostResult:
     path = env.codex_config
     if not path.exists():
         return HostResult("codex", True, "nicht eingetragen")
-    raw = path.read_bytes().decode("utf-8")
+    raw = path.read_bytes().decode("utf-8-sig")
     if not _codex_entry(_parse_toml(raw, path)):
         return HostResult("codex", True, "nicht eingetragen")
     _write_toml(path, toml_without_vocr(raw), expect_vocr=False)
@@ -272,7 +272,7 @@ def _write_toml(path: Path, text: str, *, expect_vocr: bool) -> None:
     backup = _backup(path)
     path.write_bytes(text.encode("utf-8"))
     try:
-        data = tomllib.loads(path.read_bytes().decode("utf-8"))
+        data = tomllib.loads(path.read_bytes().decode("utf-8-sig"))
         if bool(_codex_entry(data)) != expect_vocr:
             raise ValueError("vocr-Eintrag nicht im erwarteten Zustand")
     except (tomllib.TOMLDecodeError, ValueError) as exc:
@@ -285,7 +285,7 @@ def codex_status(env: HostEnv) -> HostResult:
     if not path.exists():
         return HostResult("codex", False, f"keine {path}")
     try:
-        entry = _codex_entry(tomllib.loads(path.read_bytes().decode("utf-8")))
+        entry = _codex_entry(tomllib.loads(path.read_bytes().decode("utf-8-sig")))
     except tomllib.TOMLDecodeError:
         return HostResult("codex", False, f"{path} ist kein gueltiges TOML")
     if not entry:
@@ -297,10 +297,10 @@ def codex_status(env: HostEnv) -> HostResult:
 
 
 def _read_json(path: Path) -> dict:
-    if not path.exists() or not path.read_text(encoding="utf-8").strip():
+    if not path.exists() or not path.read_text(encoding="utf-8-sig").strip():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise VocrError(f"{path} ist kein gueltiges JSON ({exc}). Bitte zuerst reparieren.") from exc
     if not isinstance(data, dict):
@@ -313,7 +313,7 @@ def _write_json(path: Path, data: dict) -> None:
     backup = _backup(path)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     try:
-        json.loads(path.read_text(encoding="utf-8"))
+        json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:  # pragma: no cover - defensive
         _restore(path, backup)
         raise VocrError(f"{path} konnte nicht geschrieben werden; Original wiederhergestellt.") from exc
@@ -634,9 +634,11 @@ def uv_tool_install(which: Callable[[str], str | None] = shutil.which, run=subpr
 
 def update_commands(uv: str, vocr: str, hosts_selected: list[str], ref: str = "main") -> list[list[str]]:
     """upgrade, fallback reinstall, then refresh host registrations."""
+    reinstall = [uv, "tool", "install", "--force", "--python", "3.12", f"git+{REPO_URL}@{ref}"]
     return [
-        [uv, "tool", "upgrade", "vocr"],
-        [uv, "tool", "install", "--force", "--python", "3.12", f"git+{REPO_URL}@{ref}"],
+        # `uv tool upgrade` keeps the originally installed ref, so a chosen ref reinstalls directly.
+        [uv, "tool", "upgrade", "vocr"] if ref == "main" else reinstall,
+        reinstall,
         [vocr, "hosts", "install", *host_flags(hosts_selected)] if hosts_selected else [],
     ]
 
@@ -649,7 +651,7 @@ def windows_update_script(commands: list[list[str]]) -> str:
         "echo [VOCR] Update laeuft ...",
         "timeout /t 3 /nobreak >nul",
         f"{upgrade} || {fallback}",
-        "if errorlevel 1 (echo [VOCR] Update fehlgeschlagen. & pause & exit /b 1)",
+        "if errorlevel 1 (echo [VOCR] Update fehlgeschlagen. Codex-App / Claude schliessen ^(sie halten vocr.exe offen^) und erneut versuchen. & pause & exit /b 1)",
     ]
     if refresh:
         lines.append(refresh)

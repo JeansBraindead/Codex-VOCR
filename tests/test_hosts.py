@@ -278,12 +278,13 @@ def test_plugin_manifests_are_consistent():
 
 
 def test_update_commands_and_flags():
+    assert hosts.update_commands("uv", "vocr", ["codex"])[0] == ["uv", "tool", "upgrade", "vocr"]
     cmds = hosts.update_commands("uv", "vocr", ["codex"], ref="dev")
-    assert cmds[0] == ["uv", "tool", "upgrade", "vocr"]
+    assert cmds[0] == cmds[1]  # a chosen ref is reinstalled directly, upgrade would ignore it
     assert cmds[1][-1] == "git+https://github.com/JeansBraindead/Codex-VOCR@dev"
     assert cmds[2] == ["vocr", "hosts", "install", "--codex", "--no-claude-code", "--no-claude-desktop"]
     assert hosts.update_commands("uv", "vocr", [])[2] == []
-    script = hosts.windows_update_script(cmds)
+    script = hosts.windows_update_script(hosts.update_commands("uv", "vocr", ["codex"]))
     assert "uv tool upgrade vocr || uv tool install" in script and "hosts install --codex" in script
 
 

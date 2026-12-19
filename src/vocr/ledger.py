@@ -90,6 +90,11 @@ class Ledger:
         event = LedgerEvent(type=event_type, payload=redact(data))  # type: ignore[arg-type]
         line = event.model_dump_json() + "\n"
         with self._locked():
+            with self.path.open("a+b") as probe:  # a torn last line must not swallow this event
+                if probe.seek(0, os.SEEK_END) > 0:
+                    probe.seek(-1, os.SEEK_END)
+                    if probe.read(1) != b"\n":
+                        line = "\n" + line
             with self.path.open("a", encoding="utf-8") as handle:
                 handle.write(line)
                 handle.flush()

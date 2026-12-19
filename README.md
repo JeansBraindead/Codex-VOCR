@@ -200,6 +200,11 @@ Bestätigung. Hat sich die Basis bewegt, laufen die Checks nach dem Merge erneut
 | `codex_command` / `claude_command` | leer | expliziter Pfad zur CLI (sonst `PATH`) |
 | `codex_model` / `claude_model` | leer | Modell der jeweiligen CLI (sonst deren Standard) |
 | `claude_allow_bash` | `false` | Claude-Worker dürfen Bash nutzen |
+| `prompt_mode` | `inline` | `inline`: Vertrag + Graph-Slice hinter dem gecachten Worker-Prompt (spart Turns); `files`: Worker liest die Handoff-Dateien selbst |
+| `planner_model` / `reviewer_model` | leer | Modell pro Rolle (leer = Standard des Backends) |
+| `planner_effort` / `reviewer_effort` | leer | Denkaufwand pro Rolle (`low`/`medium`/`high`) |
+| `token_budget_factor` | `4.0` | Retries stoppen, wenn ein Task mehr als Faktor × Median-Token verbraucht (`0` = aus) |
+| `load_project_docs` | `true` | Worker lesen AGENTS.md/CLAUDE.md des Projekts |
 
 ## Fehlerbehebung
 

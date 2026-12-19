@@ -27,7 +27,33 @@ from vocr.ctx import Ctx
 from vocr.models import INTAKE_TOPICS, Intake, TaskStatus, Vision
 from vocr.prompts import PlannedTask
 
-PROTOCOL_VERSION = "2024-11-05"
+PROTOCOL_VERSION = "2025-11-25"
+SUPPORTED_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+
+# Server-level guidance the host loads at startup (Codex: keep the first 512
+# chars self-contained; Claude Code caps at 4096). Mirrors the skill's core rules.
+INSTRUCTIONS = (
+    "VOCR runs coding work through gates: you are the Visionary, VOCR decides. "
+    "1) Call vocr_vision with the user's request; if it returns questions, ask the user exactly those and "
+    "pass the answers back - never invent goal, scope, acceptance, checks, non-goals or bounds. "
+    "2) vocr_run starts a detached background run; poll vocr_status (wait_seconds ~50) until no task is running. "
+    "3) Show the diff and review, then call vocr_promote only after the user explicitly confirms. "
+    "Promote is a local merge of the exact reviewed commit, never a push."
+)
+
+_READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+_ANNOTATIONS = {
+    "vocr_init": {"title": "VOCR einrichten", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "vocr_vision": {"title": "Auftrag klaeren und planen", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    "vocr_run": {"title": "Worker starten", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    "vocr_status": {"title": "Status", **_READ_ONLY},
+    "vocr_show": {"title": "Task-Details", **_READ_ONLY},
+    "vocr_diff": {"title": "Diff", **_READ_ONLY},
+    "vocr_promote": {"title": "Promote (lokaler Merge)", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
+    "vocr_abort": {"title": "Task verwerfen", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+    "vocr_log": {"title": "Lauf-Log", **_READ_ONLY},
+    "vocr_context": {"title": "Repo-Kontext", **_READ_ONLY},
+}
 DIFF_LIMIT = 40_000
 
 _REPO = {"repo_path": {"type": "string", "description": "Absoluter Pfad zum Projekt (Git-Repo) des Users."}}
@@ -91,7 +117,11 @@ TOOLS: list[dict] = [
             ["repo_path"],
         ),
     },
-    {"name": "vocr_status", "description": "Alle Tasks, ihr Zustand und ob ein Lauf aktiv ist.", "inputSchema": _schema(_REPO, ["repo_path"])},
+    {
+        "name": "vocr_status",
+        "description": "Alle Tasks, ihr Zustand und ob ein Lauf aktiv ist. wait_seconds (max 50) wartet, bis sich etwas aendert.",
+        "inputSchema": _schema({**_REPO, "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 50}}, ["repo_path"]),
+    },
     {"name": "vocr_show", "description": "Task-Details mit letztem Review.", "inputSchema": _schema({**_REPO, **_TASK}, ["repo_path", "task_id"])},
     {
         "name": "vocr_diff",
@@ -242,10 +272,25 @@ def tool_run(ctx: Ctx, args: dict) -> dict:
             tail = ctx.paths.run_log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]
             raise VocrError("Der Lauf ist sofort beendet:\n" + "\n".join(tail))
         time.sleep(0.2)
-    return {"status": "started", "pid": proc.pid, "next": "Fortschritt mit vocr_status / vocr_log abfragen (z. B. alle 1-2 Minuten)."}
+    return {"status": "started", "pid": proc.pid, "next": "Fortschritt mit vocr_status / vocr_log abfragen (vocr_status mit wait_seconds=50 in einer Schleife)."}
+
+
+def _fingerprint(ctx: Ctx) -> tuple:
+    return (
+        runner.active_run_pid(ctx) is not None,
+        tuple((t.id, t.status.value, t.attempts) for t in ctx.ledger.tasks()),
+    )
 
 
 def tool_status(ctx: Ctx, args: dict) -> dict:
+    # Long-poll: wait until something changes (max 50 s, below Codex' 60 s tool
+    # timeout) so the host polls rarely and its context grows slowly.
+    wait = max(0, min(int(args.get("wait_seconds") or 0), 50))
+    if wait:
+        start = _fingerprint(ctx)
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline and start[0] and _fingerprint(ctx) == start:
+            time.sleep(2)
     tasks = ctx.ledger.tasks()
     return {
         "run_active": runner.active_run_pid(ctx) is not None,
@@ -315,23 +360,38 @@ HANDLERS: dict[str, Callable[[Ctx, dict], dict]] = {
 # --------------------------------------------------------------------------- protocol
 
 
+class _UnknownTool(Exception):
+    pass
+
+
 def call_tool(name: str, args: dict, default: Ctx | None = None) -> dict:
     handler = HANDLERS.get(name)
     if handler is None:
-        return {"content": [{"type": "text", "text": f"Unbekanntes Tool: {name}"}], "isError": True}
+        raise _UnknownTool(name)
     try:
         if name == "vocr_init":
             result = tool_init(args)
-            return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, indent=1)}]}
+            return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, separators=(",", ":"))}]}
         ctx, lines = _ctx(args, default)
         result = handler(ctx, args)
         if lines:
             result["messages"] = lines
-        return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, indent=1)}]}
+        return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, separators=(",", ":"))}]}
     except VocrError as exc:
         return {"content": [{"type": "text", "text": f"VOCR: {exc}"}], "isError": True}
     except Exception as exc:  # noqa: BLE001 - a tool error must not kill the server
         return {"content": [{"type": "text", "text": f"VOCR interner Fehler: {type(exc).__name__}: {exc}"}], "isError": True}
+
+
+for _tool in TOOLS:
+    _ann = dict(_ANNOTATIONS.get(_tool["name"], {}))
+    if _ann:
+        _tool["title"] = _ann["title"]
+        _tool["annotations"] = _ann
+
+
+def negotiate(requested: str | None) -> str:
+    return requested if requested in SUPPORTED_VERSIONS else PROTOCOL_VERSION
 
 
 def handle(message: dict, default: Ctx | None = None) -> dict | None:
@@ -342,16 +402,20 @@ def handle(message: dict, default: Ctx | None = None) -> dict | None:
         return None  # notification (e.g. notifications/initialized)
     if method == "initialize":
         result: Any = {
-            "protocolVersion": params.get("protocolVersion") or PROTOCOL_VERSION,
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": "vocr", "version": __version__},
+            "protocolVersion": negotiate(params.get("protocolVersion")),
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "vocr", "title": "VOCR", "version": __version__},
+            "instructions": INSTRUCTIONS,
         }
     elif method == "ping":
         result = {}
     elif method == "tools/list":
         result = {"tools": TOOLS}
     elif method == "tools/call":
-        result = call_tool(params.get("name", ""), params.get("arguments") or {}, default)
+        try:
+            result = call_tool(params.get("name", ""), params.get("arguments") or {}, default)
+        except _UnknownTool as exc:
+            return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": f"Unknown tool: {exc}"}}
     else:
         return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}

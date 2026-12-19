@@ -34,6 +34,13 @@ M = TypeVar("M", bound=BaseModel)
 
 LOG_CAP = 200_000
 
+# Set when the user interrupts a run: every running CLI tree is killed and no
+# new model call starts. Cleared by RunLock when a new run begins.
+STOP = threading.Event()
+# While a run holds the lock, each worker/reviewer process records its PID here
+# so a later `vocr run` can kill orphans of a hard-killed VOCR (taskkill /F, OOM).
+PID_DIR: Path | None = None
+
 
 class Backend(Protocol):
     name: str
@@ -52,6 +59,69 @@ class Backend(Protocol):
 
 
 # --------------------------------------------------------------------------- process helper
+
+
+def _image_name(pid: int) -> str:
+    """Executable name of a live process, "" if gone. Guards against PID reuse."""
+    try:
+        if os.name == "nt":
+            out = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                capture_output=True, text=True, errors="replace", timeout=15, check=False,
+            ).stdout.strip()
+            if not out.startswith('"'):
+                return ""
+            return out.split('","')[0].strip('"').lower()
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, errors="replace", timeout=15, check=False)
+        return out.stdout.strip().lower()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _record_pid(proc: subprocess.Popen) -> Path | None:
+    if PID_DIR is None:
+        return None
+    try:
+        PID_DIR.mkdir(parents=True, exist_ok=True)
+        path = PID_DIR / f"{proc.pid}.json"
+        path.write_text(json.dumps({"pid": proc.pid, "image": _image_name(proc.pid)}), encoding="utf-8")
+        return path
+    except OSError:
+        return None
+
+
+def kill_orphans(pid_dir: Path) -> int:
+    """Kill CLI process trees left behind by a VOCR process that died hard."""
+    killed = 0
+    if not pid_dir.is_dir():
+        return 0
+    for path in pid_dir.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            pid, image = int(data["pid"]), str(data.get("image") or "")
+        except (OSError, ValueError, KeyError, TypeError):
+            path.unlink(missing_ok=True)
+            continue
+        if image and _image_name(pid) == image:
+            _kill_pid_tree(pid)
+            killed += 1
+        path.unlink(missing_ok=True)
+    return killed
+
+
+def _kill_pid_tree(pid: int) -> None:
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        import signal
+
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
@@ -88,6 +158,8 @@ def run_process(
     Returns (exit_code, output, timed_out, seconds).
     """
     started = time.monotonic()
+    if STOP.is_set():
+        return 130, "[vocr] Abgebrochen.", False, 0.0
     try:
         proc = subprocess.Popen(
             command,
@@ -143,14 +215,35 @@ def run_process(
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    pid_file = _record_pid(proc)
+    stopped = False
     try:
-        exit_code = proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        on_timeout()
-        try:
-            exit_code = proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            exit_code = 124
+        deadline = started + timeout
+        while True:
+            try:
+                exit_code = proc.wait(timeout=max(0.05, min(1.0, deadline - time.monotonic())))
+                break
+            except subprocess.TimeoutExpired:
+                if STOP.is_set():
+                    stopped = True
+                    _kill_tree(proc)
+                    exit_code = 130
+                    break
+                if time.monotonic() >= deadline:
+                    on_timeout()
+                    try:
+                        exit_code = proc.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        exit_code = 124
+                    break
+    except BaseException:
+        # Ctrl-C / crash in VOCR: never leave a model CLI running on its own.
+        STOP.set()
+        _kill_tree(proc)
+        raise
+    finally:
+        if pid_file is not None:
+            pid_file.unlink(missing_ok=True)
     # Orphaned grandchildren may keep the pipe open; never hang on them.
     reader.join(timeout=10)
     if reader.is_alive() and proc.stdout is not None:
@@ -161,6 +254,8 @@ def run_process(
     if timed_out.is_set():
         lines.append(f"[vocr] Timeout nach {timeout}s, Prozess beendet.")
         exit_code = 124
+    elif stopped:
+        lines.append("[vocr] Abgebrochen.")
     return exit_code, "\n".join(lines), timed_out.is_set(), time.monotonic() - started
 
 

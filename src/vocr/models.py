@@ -5,6 +5,8 @@ Everything durable goes through these models into `.vocr/ledger.jsonl`.
 
 from __future__ import annotations
 
+import re
+
 from datetime import datetime, timezone
 from enum import Enum
 from uuid import uuid4
@@ -63,9 +65,17 @@ class Intake(BaseModel):
 
     def run_allowed(self) -> bool:
         text = self.bounds.lower()
-        if any(word in text for word in ("nur plan", "plan only", "only plan", "nur planen")):
+        words = set(re.findall(r"[a-zäöüß]+", text))
+        if words & {"nicht", "kein", "keine", "keinen", "no", "not", "nur", "only", "never", "nie"} and not re.search(
+            r"\bnur\s+(bis\s+)?(zum\s+)?review\b|\bbis\s+(zum\s+)?review\b", text
+        ):
+            return False  # any negation/limitation that is not "bis Review" stops before workers
+        if re.search(r"\bnur\s+plan|\bplan\s+only|\bonly\s+plan", text):
             return False
-        return any(word in text for word in ("review", "run", "go", "worker", "ausfuehr", "ausführ", "umsetz"))
+        return bool(
+            words & {"review", "run", "go", "worker", "ausfuehren", "ausführen", "umsetzen", "starten", "los", "ja"}
+            or re.search(r"\b(ausf(ue|ü)hr|umsetz)", text)
+        )
 
 
 class Question(BaseModel):

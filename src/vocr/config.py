@@ -97,7 +97,7 @@ def load_settings(paths: Paths) -> Settings:
     data: dict = {}
     if paths.config.exists():
         try:
-            data = json.loads(paths.config.read_text(encoding="utf-8"))
+            data = json.loads(paths.config.read_text(encoding="utf-8-sig"))
         except json.JSONDecodeError as exc:
             raise VocrError(f"{paths.config} ist kein gueltiges JSON: {exc}") from exc
     data = {key: value for key, value in data.items() if key in SETTING_KEYS}

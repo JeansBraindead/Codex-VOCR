@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from vocr import context, gitops
-from vocr.config import Paths, VocrError, load_settings, write_settings
+from vocr.config import Paths, Settings, VocrError, load_settings, write_settings
 from vocr.ctx import Ctx
 from vocr.ledger import Ledger
 
@@ -73,9 +73,8 @@ def init_project(folder: Path, *, provider: str | None = None, create_git: bool 
 
     gitops.ensure_vocr_excluded(root)
     if not paths.config.exists():
-        settings = load_settings(paths)
-        if provider:
-            settings = settings.model_copy(update={"provider": provider})
+        # Defaults only: temporary VOCR_* env overrides must never become permanent.
+        settings = Settings(provider=provider) if provider else Settings()
         write_settings(paths, settings)
         notes.append(f"Config angelegt: {paths.config}")
     graph = context.refresh_graph(paths)
@@ -87,4 +86,4 @@ def ensure_ready(ctx: Ctx) -> None:
     """Cheap self-initialization for plugin calls on an already-git project."""
     gitops.ensure_vocr_excluded(ctx.paths.root)
     if not ctx.paths.config.exists():
-        write_settings(ctx.paths, ctx.settings)
+        write_settings(ctx.paths, Settings())
