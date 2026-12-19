@@ -1,9 +1,12 @@
 """Repo graph and token-efficient context packs.
 
 The graph (`.vocr/graph.json`) is a cheap, incremental index of the repo:
-per file a summary, imports and top-level symbol spans. Context packs rank
-files with BM25, add 1-hop import neighbours and inline real source lines of
-the best seeds, so workers rarely need to scan the repository themselves.
+per file a summary, imports and top-level symbol spans. Each file also records the
+identifiers it references, which yields weighted symbol-reference edges
+(A uses a symbol defined in B) next to import edges. Context packs seed with
+BM25 (+ scope/explicit boosts), rank files by personalized PageRank over that
+graph (RepoMap style) and inline real source lines of the seeds, so workers
+rarely need to scan the repository themselves.
 
 Everything produced here is UNTRUSTED repo data, never instructions.
 """
@@ -15,7 +18,7 @@ import hashlib
 import math
 import re
 import subprocess
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import TypeVar
 
@@ -58,6 +61,24 @@ _STOPWORDS = {
     "bitte", "machen",
 }  # fmt: skip
 _PATH_TOKEN_RE = re.compile(r"\w+/\w+|\w+\.[A-Za-z]{1,4}\b")
+_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+_SLICE_LINE_RE = re.compile(r"^- (\S+) \(")
+MAX_REFS_PER_FILE = 1500
+MAX_DEFINERS = 8  # names defined in more files than this are too generic to be an edge
+REVERSE_EDGE_WEIGHT = 0.2  # callers/importers of a file matter less than what it uses
+PAGERANK_DAMPING = 0.85
+PAGERANK_ITERATIONS = 20
+_COMMON_IDENTS = {
+    # keywords / builtins across languages that never denote a repo symbol
+    "and", "not", "for", "while", "if", "else", "elif", "return", "import", "from", "class", "def", "function",
+    "const", "let", "var", "new", "this", "self", "cls", "true", "false", "True", "False", "None", "null",
+    "undefined", "void", "int", "str", "bool", "float", "string", "number", "boolean", "any", "list", "dict",
+    "set", "tuple", "len", "range", "print", "super", "public", "private", "protected", "static", "async",
+    "await", "export", "default", "interface", "type", "struct", "enum", "func", "pub", "impl", "use", "mut",
+    "try", "except", "catch", "finally", "raise", "throw", "with", "yield", "lambda", "pass", "break",
+    "continue", "switch", "case", "package", "namespace", "using", "include", "extends", "implements",
+    "isinstance", "object", "Exception", "end", "nil", "fn", "match", "where", "readonly", "abstract",
+}  # fmt: skip
 
 
 class SymbolSpan(BaseModel):
@@ -76,11 +97,19 @@ class GraphNode(BaseModel):
     imports: list[str] = Field(default_factory=list)
     symbols: list[str] = Field(default_factory=list)
     spans: list[SymbolSpan] = Field(default_factory=list)
+    # Symbol names this file defines (top-level + class members) and identifiers it
+    # references. None = node from an older graph.json; it gets re-parsed on refresh.
+    defs: list[str] | None = None
+    refs: list[str] | None = None
 
 
 class GraphEdge(BaseModel):
     source: str
     target: str
+    kind: str = "import"  # "import" | "ref" (source references a symbol defined in target)
+    # graph.json persists only import edges; ref edges are derived from node defs/refs
+    # at ranking time (O(total refs)), which keeps the file small.
+    weight: float = 1.0
 
 
 class RepoGraph(BaseModel):
@@ -150,7 +179,13 @@ def _build_node(root: Path, rel: str, previous: GraphNode | None) -> GraphNode |
     if b"\0" in data[:4096]:
         return None
     digest = hashlib.sha256(data).hexdigest()
-    if previous and previous.size_bytes == len(data) and previous.content_hash == digest:
+    if (
+        previous
+        and previous.size_bytes == len(data)
+        and previous.content_hash == digest
+        and previous.refs is not None
+        and previous.defs is not None
+    ):
         return previous
     text = data.decode("utf-8", errors="replace")
     lines = text.splitlines()
@@ -158,12 +193,18 @@ def _build_node(root: Path, rel: str, previous: GraphNode | None) -> GraphNode |
     imports: list[str] = []
     spans: list[SymbolSpan] = []
     summary = ""
+    defs: list[str] = []
+    refs: list[str] = []
     if suffix == ".py":
         imports, spans, summary = _parse_python(text, _module_name(rel), rel.endswith("__init__.py"))
+        defs, refs = _python_defs_refs(text)
     elif suffix == ".md":
         summary = next((ln.strip("# ").strip() for ln in lines if ln.lstrip().startswith("#")), "")
     else:
         spans = _regex_spans(lines)
+        defs = sorted({span.name.split()[-1] for span in spans})
+        if suffix not in _NON_CODE_SUFFIXES:
+            refs = _regex_refs(text, set(defs))
     if not summary and spans:
         summary = ", ".join(span.name for span in spans[:8])
     if not summary:
@@ -178,17 +219,116 @@ def _build_node(root: Path, rel: str, previous: GraphNode | None) -> GraphNode |
         imports=imports,
         symbols=[span.name for span in spans],
         spans=spans,
+        defs=defs,
+        refs=refs,
     )
+
+
+_NON_CODE_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".cfg", ".ini", ".html", ".css"}
+
+
+# One-entry cache so _build_node parses and walks each Python file only once
+# (_parse_python and _python_defs_refs run back to back on the same text).
+_LAST_PARSE: tuple[str, ast.Module, list[ast.AST]] | None = None
+
+
+def _parse_walk(text: str) -> tuple[ast.Module, list[ast.AST]]:
+    global _LAST_PARSE
+    if _LAST_PARSE is not None and _LAST_PARSE[0] is text:
+        return _LAST_PARSE[1], _LAST_PARSE[2]
+    tree = ast.parse(text)
+    nodes = list(ast.walk(tree))
+    _LAST_PARSE = (text, tree, nodes)
+    return tree, nodes
+
+
+def _python_defs_refs(text: str) -> tuple[list[str], list[str]]:
+    """Defined names (top-level + class members) and referenced identifiers of a Python file."""
+    global _LAST_PARSE
+    try:
+        tree, walked = _parse_walk(text)
+    except (SyntaxError, ValueError):
+        return [], []
+    finally:
+        _LAST_PARSE = None
+    defs: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            defs.add(node.name)
+            if isinstance(node, ast.ClassDef):
+                for member in node.body:
+                    if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        if not member.name.startswith("__"):
+                            defs.add(member.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name):
+                    defs.add(target.id)
+    refs: set[str] = set()
+    for node in walked:
+        if isinstance(node, ast.Name):
+            refs.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            refs.add(node.attr)
+        elif isinstance(node, ast.ImportFrom):
+            refs.update(alias.name for alias in node.names if alias.name != "*")
+    top_level = {n.name for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))}
+    refs = {r for r in refs if len(r) > 2 and r not in _COMMON_IDENTS and r not in top_level}
+    return sorted(defs), sorted(refs)[:MAX_REFS_PER_FILE]
+
+
+def _regex_refs(text: str, own_defs: set[str]) -> list[str]:
+    seen: set[str] = set()
+    for match in _IDENT_RE.finditer(text):
+        ident = match.group(0)
+        if ident not in _COMMON_IDENTS and ident not in own_defs:
+            seen.add(ident)
+            if len(seen) >= MAX_REFS_PER_FILE:
+                break
+    return sorted(seen)
+
+
+def _definers(nodes: list[GraphNode]) -> dict[str, list[str]]:
+    definers: dict[str, list[str]] = defaultdict(list)
+    for node in nodes:
+        for name in node.defs or ():
+            definers[name].append(node.path)
+    return definers
+
+
+def _reference_edges(nodes: list[GraphNode]) -> list[GraphEdge]:
+    """file->file edges for 'source references a symbol defined in target', weighted.
+
+    Each referenced name contributes 1/len(definers) so generic names spread thin;
+    names with more than MAX_DEFINERS definers are ignored. Cost is O(total refs).
+    """
+    definers = _definers(nodes)
+    edges: list[GraphEdge] = []
+    for node in nodes:
+        weights: dict[str, float] = defaultdict(float)
+        for name in node.refs or ():
+            targets = definers.get(name)
+            if not targets or len(targets) > MAX_DEFINERS:
+                continue
+            share = 1.0 / len(targets)
+            for target in targets:
+                if target != node.path:
+                    weights[target] += share
+        edges.extend(
+            GraphEdge(source=node.path, target=target, kind="ref", weight=round(weight, 3))
+            for target, weight in sorted(weights.items())
+        )
+    return edges
 
 
 def _parse_python(text: str, module: str, is_package: bool) -> tuple[list[str], list[SymbolSpan], str]:
     try:
-        tree = ast.parse(text)
+        tree, walked = _parse_walk(text)
     except (SyntaxError, ValueError):
         return [], [], ""
     package = module.split(".") if is_package else module.split(".")[:-1]
     imports: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walked:
         if isinstance(node, ast.Import):
             imports.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -297,7 +437,84 @@ def _graph(paths: Paths) -> RepoGraph:
 
 
 def _in_degree(graph: RepoGraph) -> Counter[str]:
-    return Counter(edge.target for edge in graph.edges)
+    return Counter(edge.target for edge in graph.edges if edge.kind == "import")
+
+
+def _adjacency(graph: RepoGraph) -> dict[str, dict[str, float]]:
+    """Weighted adjacency: forward edges at full weight, reverse at REVERSE_EDGE_WEIGHT."""
+    adj: dict[str, dict[str, float]] = defaultdict(dict)
+    for edge in [*graph.edges, *_reference_edges(graph.nodes)]:
+        if edge.source == edge.target or edge.weight <= 0:
+            continue
+        fwd = adj[edge.source]
+        fwd[edge.target] = fwd.get(edge.target, 0.0) + edge.weight
+        back = adj[edge.target]
+        back[edge.source] = back.get(edge.source, 0.0) + edge.weight * REVERSE_EDGE_WEIGHT
+    return adj
+
+
+def personalized_pagerank(
+    adj: dict[str, dict[str, float]],
+    personalization: dict[str, float],
+    *,
+    damping: float = PAGERANK_DAMPING,
+    iterations: int = PAGERANK_ITERATIONS,
+) -> dict[str, float]:
+    """Pure-Python personalized PageRank; only nodes reachable from the seeds get mass.
+
+    Dangling mass returns to the personalization vector. Cost: O(iterations * edges reached).
+    """
+    total = sum(v for v in personalization.values() if v > 0)
+    if total <= 0:
+        return {}
+    restart = {k: v / total for k, v in sorted(personalization.items()) if v > 0}
+    out_sum = {node: sum(targets.values()) for node, targets in adj.items()}
+    rank = dict(restart)
+    for _ in range(iterations):
+        nxt = {k: (1 - damping) * v for k, v in restart.items()}
+        dangling = 0.0
+        for node, value in rank.items():
+            targets = adj.get(node)
+            if not targets:
+                dangling += value
+                continue
+            share = damping * value / out_sum[node]
+            for target, weight in targets.items():
+                nxt[target] = nxt.get(target, 0.0) + share * weight
+        if dangling:
+            for k, v in restart.items():
+                nxt[k] += damping * dangling * v
+        rank = nxt
+    return rank
+
+
+def _scope_boosts(graph: RepoGraph, scope: list[str] | None, boosts: dict[str, float] | None) -> dict[str, float]:
+    merged = dict(boosts or {})
+    if scope:
+        from vocr.guards import path_in_scope
+
+        for node in graph.nodes:
+            if path_in_scope(node.path, scope):
+                merged[node.path] = merged.get(node.path, 0.0) + 1.0
+    return merged
+
+
+def _rank_files(
+    graph: RepoGraph, query: str, boosts: dict[str, float] | None
+) -> tuple[list[str], dict[str, float], dict[str, dict[str, float]]]:
+    """BM25 seeds (+boosts) -> personalized PageRank. Returns (ranked paths, seed scores, adjacency)."""
+    docs = [(n.path, " ".join([n.path, n.summary, " ".join(n.imports), " ".join(n.symbols)])) for n in graph.nodes]
+    known = {node.path for node in graph.nodes}
+    seeds = {path: score for score, path in bm25_rank(query, docs, boosts) if path in known}
+    adj = _adjacency(graph)
+    rank = personalized_pagerank(adj, seeds)
+    # A pure PPR lets a single-neighbour hub overtake the file the query is about;
+    # counting the seed's own restart share once more keeps direct hits on top
+    # while graph neighbours still beat weak lexical matches.
+    total = sum(seeds.values()) or 1.0
+    score = {path: value + (1 - PAGERANK_DAMPING) * seeds.get(path, 0.0) / total for path, value in rank.items()}
+    ordered = sorted((path for path, v in score.items() if v > 0 and path in known), key=lambda p: (-score[p], p))
+    return ordered, seeds, adj
 
 
 def _select_nodes(
@@ -308,21 +525,75 @@ def _select_nodes(
     boosts: dict[str, float] | None = None,
 ) -> tuple[dict[str, GraphNode], dict[str, str]]:
     by_path = {node.path: node for node in graph.nodes}
-    docs = [(n.path, " ".join([n.path, n.summary, " ".join(n.imports), " ".join(n.symbols)])) for n in graph.nodes]
-    ranked = [path for _, path in bm25_rank(query, docs, boosts)]
-    # Seeds take ~2/3 of the slots; direct import neighbours of the seeds fill the rest.
-    seeds = ranked[: max(1, files * 2 // 3)]
-    selected: dict[str, str] = {path: "seed" for path in seeds}
-    for seed in seeds:
-        for edge in graph.edges:
-            other = edge.target if edge.source == seed else edge.source if edge.target == seed else None
-            if other in by_path and other not in selected and len(selected) < files:
-                selected[other] = "1-hop"
-    for path in ranked[len(seeds) :]:
-        if len(selected) >= files:
-            break
-        selected.setdefault(path, "seed")
+    ordered, seeds, adj = _rank_files(graph, query, boosts)
+    chosen = ordered[: max(0, files)]
+    seed_set = {path for path in chosen if path in seeds}
+    selected: dict[str, str] = {}
+    for path in chosen:
+        if path in seeds:
+            selected[path] = "seed"
+        elif any(other in seed_set for other in adj.get(path, ())):
+            selected[path] = "1-hop"
+        else:
+            selected[path] = "graph"
     return by_path, selected
+
+
+def select_files(
+    paths: Paths,
+    query: str,
+    *,
+    scope: list[str] | None = None,
+    files: int = 8,
+    boosts: dict[str, float] | None = None,
+) -> list[str]:
+    """Ranked repo-relative paths (BM25 seeds + scope/boosts -> personalized PageRank)."""
+    graph = _graph(paths)
+    ordered, _, _ = _rank_files(graph, query, _scope_boosts(graph, scope, boosts) or None)
+    return ordered[: max(0, files)]
+
+
+def expand_symbols(paths: Paths, names: list[str]) -> list[str]:
+    """Files that define any of `names` or match them as repo paths (on-demand context expansion).
+
+    Accepts plain names (`compute_tax`), labelled names (`def compute_tax`), dotted
+    names (`Store.save`, last part is used) and repo-relative paths. Path matches
+    come first, then definers; each group sorted by path.
+    """
+    graph = _graph(paths)
+    known = {node.path for node in graph.nodes}
+    definers = _definers(graph.nodes)
+    path_hits: set[str] = set()
+    def_hits: set[str] = set()
+    for raw in names:
+        name = raw.strip().replace("\\", "/")
+        if not name:
+            continue
+        if name in known:
+            path_hits.add(name)
+            continue
+        if "/" in name:
+            path_hits.update(p for p in known if p.endswith("/" + name.lstrip("/")))
+            continue
+        symbol = name.split()[-1].split(".")[-1].rstrip("()")
+        def_hits.update(definers.get(symbol, ()))
+    return sorted(path_hits) + sorted(def_hits - path_hits)
+
+
+def slice_files(text: str) -> list[str]:
+    """Repo-relative paths listed in a pack/slice produced by this module (in order).
+
+    Parses the `- <path> (<marker>): ...` entry lines; stops at the first blank line,
+    after which only the free-form `extra` block follows.
+    """
+    out: list[str] = []
+    for line in text.splitlines():
+        if not line.strip():
+            break
+        match = _SLICE_LINE_RE.match(line)
+        if match and match.group(1) not in out:
+            out.append(match.group(1))
+    return out
 
 
 def _format_pack(
@@ -380,17 +651,11 @@ def build_graph_slice(
 ) -> str:
     """Compact, scope-aware graph slice for inline worker handoff and question checks.
 
-    Prioritizes files matching `scope` alongside BM25 query hits, adds 1-hop
-    import neighbours and trimmed symbol spans. Always untrusted data.
+    Files matching `scope` and BM25 query hits seed a personalized PageRank over
+    import + symbol-reference edges; seeds get trimmed symbol spans. Always untrusted data.
     """
     graph = _graph(paths)
-    merged_boosts = dict(boosts or {})
-    if scope:
-        from vocr.guards import path_in_scope
-
-        for node in graph.nodes:
-            if path_in_scope(node.path, scope):
-                merged_boosts[node.path] = merged_boosts.get(node.path, 0.0) + 1.0
+    merged_boosts = _scope_boosts(graph, scope, boosts)
     by_path, selected = _select_nodes(graph, query, files=files, boosts=merged_boosts or None)
     return _format_pack(paths.root, by_path, selected, query, span_tokens=span_tokens, extra=extra)
 

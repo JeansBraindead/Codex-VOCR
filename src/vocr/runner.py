@@ -13,7 +13,9 @@ import concurrent.futures
 import json
 import os
 import re
+import shutil
 import threading
+import tempfile
 import time
 from pathlib import Path
 
@@ -555,12 +557,8 @@ def run_task(ctx: Ctx, task: Task) -> Task:
         scope_policy, graph_slice = write_handoff(ctx, task, contract, focus=retry_focus(ctx, task) if feedback else None)
         prompt = worker_prompt(contract, scope_policy, graph_slice, mode=ctx.settings.prompt_mode)
         ctx.echo(f"{tag} Versuch {attempt}: {backend.name} arbeitet ...", color="cyan")
-        worker = _run_worker_with_heartbeat(ctx, backend, task, worktree, prompt)
-        ctx.ledger.record_usage(
-            task_id=task.id, role="worker", backend=worker.backend, usage=worker.usage, seconds=worker.duration_seconds
-        )
-        sessions.record(ctx.paths, task_id=task.id, role="worker", result=worker, roots=[worktree], slice_text=graph_slice)
-        task_tokens += worker.usage.total
+        worker, used = _work(ctx, backend, task, worktree, prompt, graph_slice, retry_focus(ctx, task) if feedback else None)
+        task_tokens += used
         report = parse_worker_report(worker.text)
         if report is not None:
             ctx.ledger.append(
@@ -681,6 +679,77 @@ def run_task(ctx: Ctx, task: Task) -> Task:
     color = {"accepted": "green", "blocked": "red"}.get(status.value, "yellow")
     ctx.echo(f"{tag} {status.value}: {result_review.summary}", color=color)
     return task
+
+
+def _book_worker(ctx: Ctx, task: Task, worker: BackendResult, roots: list[Path], slice_text: str) -> None:
+    ctx.ledger.record_usage(
+        task_id=task.id, role="worker", backend=worker.backend, usage=worker.usage, seconds=worker.duration_seconds
+    )
+    sessions.record(ctx.paths, task_id=task.id, role="worker", result=worker, roots=roots, slice_text=slice_text)
+
+
+def _work(
+    ctx: Ctx, backend, task: Task, worktree: Path, prompt: str, graph_slice: str, focus: list[str] | None
+) -> tuple[BackendResult, int]:
+    """One worker turn. normal: in the task worktree. strict: in a sealed stub
+    workspace that only holds what the orchestrator hands over."""
+    if ctx.settings.isolation != "strict":
+        worker = _run_worker_with_heartbeat(ctx, backend, task, worktree, prompt)
+        _book_worker(ctx, task, worker, [worktree], graph_slice)
+        return worker, worker.usage.total
+    return _work_strict(ctx, backend, task, worktree, prompt, graph_slice, focus)
+
+
+def _strict_files(ctx: Ctx, task: Task, focus: list[str] | None, extra: list[str]) -> tuple[list[str], list[str]]:
+    query = task.context_query or context.infer_query(task.title)
+    ranked = context.select_files(ctx.paths, query, scope=task.scope, files=30)
+    editable = [f for f in ranked if guards.path_in_scope(f, task.scope)]
+    full = list(dict.fromkeys([*(focus or []), *editable[:8], *extra]))
+    return full, [f for f in ranked if f not in full]
+
+
+def _work_strict(
+    ctx: Ctx, backend, task: Task, worktree: Path, prompt: str, graph_slice: str, focus: list[str] | None
+) -> tuple[BackendResult, int]:
+    from vocr import stubs
+
+    extra: list[str] = []
+    tokens = 0
+    worker: BackendResult | None = None
+    rounds = ctx.settings.isolation_expand_rounds
+    for round_index in range(rounds + 1):
+        full, stub = _strict_files(ctx, task, focus, extra)
+        workspace = Path(tempfile.mkdtemp(prefix=f"vocr-{task.id}-"))
+        try:
+            manifest = stubs.build_stub_workspace(worktree, workspace, full, stub)
+            handoff = worktree / ".vocr"
+            if handoff.is_dir():
+                shutil.copytree(handoff, workspace / ".vocr", dirs_exist_ok=True)
+            listing = (
+                "\n# WORKSPACE (sealed)\n"
+                f"Full files: {', '.join(manifest.get('full', [])) or '(none)'}\n"
+                f"Skeleton files (signatures only): {', '.join(manifest.get('stub', [])) or '(none)'}\n"
+                "New files inside the scope may be created.\n"
+            )
+            worker = _run_worker_with_heartbeat(ctx, backend, task, workspace, prompt + listing)
+            _book_worker(ctx, task, worker, [workspace], graph_slice)
+            tokens += worker.usage.total
+            changes, stub_edits = stubs.collect_changes(workspace, manifest)
+            stubs.apply_changes(worktree, changes)
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
+        report = parse_worker_report(worker.text)
+        wanted = [*(report.context_requests if report else []), *stub_edits]
+        if not wanted or not worker.ok or round_index == rounds:
+            break
+        new = [f for f in context.expand_symbols(ctx.paths, wanted) if f not in full]
+        if not new:
+            break
+        ctx.ledger.append("context_expanded", {"task_id": task.id, "round": round_index + 1, "files": new})
+        ctx.echo(f"[{task.id}] Mehr Kontext angefordert, nachgeladen: {', '.join(new[:6])}", color="cyan")
+        extra += new
+    assert worker is not None
+    return worker, tokens
 
 
 def _run_worker_with_heartbeat(ctx: Ctx, backend, task: Task, worktree: Path, prompt: str) -> BackendResult:

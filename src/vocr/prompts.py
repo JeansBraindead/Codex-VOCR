@@ -158,12 +158,14 @@ WORKER_PROMPT = """VOCR worker handoff.
 4. If `feedback` in the contract is non-empty, this is a retry: your earlier changes are already in the worktree
    and reviewed - treat them as settled. Fix exactly those issues, read only the files the fix needs, change nothing else.
 5. If `baseline` lists failing checks, make them pass without breaking passing ones.
-6. Do not run git commit, do not touch `.vocr/`, `.git/`, secrets or files outside the scope.
-   VOCR commits and reviews your changes.
+6. Do not run git commit, do not touch `.vocr/`, `.git/`, secrets or files outside the scope. Commits are handled for you.
 7. If the task is unclear or impossible inside the scope, change nothing and explain why using `needs_info` or `blocked`.
+   Files whose first line says "VOCR skeleton" show signatures only. Never edit them and never guess their bodies:
+   if you need a full file or symbol you do not have, finish with `needs_info` and list exact paths or symbol
+   names in `context_requests` - they will be provided and you continue.
 8. Keep your work focused and minimal. Finish with a short summary of what you changed.
 9. End your final message with one line:
-VOCR_RESULT {"status": "done|needs_info|blocked", "summary": "...", "questions": [], "notes": []}
+VOCR_RESULT {"status": "done|needs_info|blocked", "summary": "...", "questions": [], "context_requests": [], "notes": []}
 """
 
 
