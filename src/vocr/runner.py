@@ -266,6 +266,13 @@ def parallel_hint(ctx: Ctx, tasks: list[Task]) -> str:
     """Simple advisor: claim-disjoint ready tasks can run in parallel."""
     ready = guards.ready_tasks(tasks)
     if not ready:
+        stuck = sorted(
+            {d for t in tasks if t.status == TaskStatus.planned for d in t.depends_on}
+            & {t.id for t in tasks if t.status in {TaskStatus.blocked, TaskStatus.needs_changes}}
+        )
+        if stuck:
+            ids = ", ".join(stuck)
+            return f"Keine Task ist bereit: wartet auf {ids}. `vocr run --retry` oder `vocr abort {stuck[0]}`."
         return "Keine Task ist bereit (Abhaengigkeiten muessen erst promotet werden)."
     if len(ready) == 1:
         return "1 Task bereit, laeuft mit 1 Worker."
@@ -580,7 +587,10 @@ def run_task(ctx: Ctx, task: Task) -> Task:
             ctx.ledger.append("review_recorded", result_review)
             break
 
-        if worker.ok and report is not None and report.status == WorkerStatus.blocked:
+        # A blocked report with changes goes through gates and review anyway (log
+        # and cross-check): "could not run the checks myself" must not stop work
+        # VOCR verifies itself. Only a blocked report without changes stops here.
+        if worker.ok and report is not None and report.status == WorkerStatus.blocked and not changed:
             result_review = Review(
                 task_id=task.id,
                 attempt=attempt,

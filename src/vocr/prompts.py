@@ -159,6 +159,7 @@ WORKER_PROMPT = """VOCR worker handoff.
    and reviewed - treat them as settled. Fix exactly those issues, read only the files the fix needs, change nothing else.
 5. If `baseline` lists failing checks, make them pass without breaking passing ones.
 6. Do not run git commit, do not touch `.vocr/`, `.git/`, secrets or files outside the scope. Commits are handled for you.
+   The contract checks are run for you after you finish: if you cannot run them yourself, finish with `done`.
 7. If the task is unclear or impossible inside the scope, change nothing and explain why using `needs_info` or `blocked`.
    Files whose first line says "VOCR skeleton" show signatures only. Never edit them and never guess their bodies:
    if you need a full file or symbol you do not have, finish with `needs_info` and list exact paths or symbol

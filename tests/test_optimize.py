@@ -77,6 +77,32 @@ def test_worker_blocked_stops_without_retries(repo: Path, monkeypatch: pytest.Mo
     assert status["tasks"][0]["last_review"]["questions"] == ["Allow lib/?"]
 
 
+def test_worker_blocked_with_changes_still_goes_through_gates(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """'Could not run the checks myself' must not stop work VOCR verifies itself."""
+    orig_run = FakeBackend.run
+
+    def blocked_after_work(self, prompt, *, cwd, mode, timeout, on_line=None):
+        result = orig_run(self, prompt, cwd=cwd, mode=mode, timeout=timeout, on_line=on_line)
+        if mode == "write":
+            result.text = 'VOCR_RESULT {"status": "blocked", "summary": "done, but Bash is disabled so checks not run"}'
+        return result
+
+    monkeypatch.setattr(FakeBackend, "run", blocked_after_work)
+    assert invoke("vision", structured(), "--yes").exit_code == 0
+    assert Ctx.load().ledger.task("T1").status == TaskStatus.accepted
+
+
+def test_hint_names_blocked_dependency(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vocr.models import Task
+
+    tasks = [
+        Task(id="T1", vision_id="V", title="a", summary="a", scope=["src/a.py"], status=TaskStatus.blocked),
+        Task(id="T2", vision_id="V", title="b", summary="b", scope=["src/a.py"], depends_on=["T1"]),
+    ]
+    hint = runner.parallel_hint(Ctx.load(), tasks)
+    assert "T1" in hint and "vocr abort T1" in hint
+
+
 def test_needs_info_escalates_when_unresolved(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     orig_run = FakeBackend.run
     resolver_calls = 0
