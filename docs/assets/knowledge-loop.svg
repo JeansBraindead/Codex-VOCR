@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 300" width="880" height="300" role="img" aria-labelledby="t d">
+  <title id="t">Knowledge loop</title>
+  <desc id="d">Every model call leaves a compact protocol in .vocr/sessions: files read and edited, reads outside the slice, final report, turns, tokens. When the folder exceeds its size cap, sessions of promoted tasks are distilled: needed files become context hints, one cheap model call merges lessons into project knowledge by adding, refining or removing notes, knowledge about deleted code is dropped, then the protocols are deleted. The knowledge makes the next graph slices and briefs better.</desc>
+  <style>
+    .box { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .hot { fill: #fff4ec; stroke: #f47230; stroke-width: 1.5; }
+    .hot-ink { fill: #b4480f; }
+    .know { fill: #257de0; }
+    .on-blue { fill: #ffffff; }
+    .ink { fill: #191919; }
+    .muted { fill: #666666; }
+    .line { stroke: #8c959f; stroke-width: 2; fill: none; }
+    .arrow { fill: #8c959f; }
+    .bar-bg { fill: #e6e9ed; }
+    .bar { fill: #f47230; }
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .box { fill: #161b22; stroke: #30363d; }
+      .hot { fill: #2a1a10; stroke: #e76624; }
+      .hot-ink { fill: #f0a070; }
+      .know { fill: #338ced; }
+      .ink { fill: #efefef; }
+      .muted { fill: #9c9c9c; }
+      .line { stroke: #6e7681; }
+      .arrow { fill: #6e7681; }
+      .bar-bg { fill: #30363d; }
+      .bar { fill: #e76624; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <rect class="bg" x="0.5" y="0.5" width="879" height="299" rx="14"/>
+
+  <!-- 1 runs -->
+  <rect class="box" x="20" y="40" width="180" height="120" rx="10"/>
+  <text class="ink" x="110" y="68" text-anchor="middle" font-size="15" font-weight="700">Model calls</text>
+  <text class="muted" x="110" y="90" text-anchor="middle" font-size="12">worker · reviewer · planner</text>
+  <text class="muted" x="110" y="108" text-anchor="middle" font-size="12">ephemeral, nothing in</text>
+  <text class="muted" x="110" y="126" text-anchor="middle" font-size="12">your Codex/Claude history</text>
+
+  <!-- 2 sessions with cap -->
+  <rect class="box" x="240" y="40" width="190" height="120" rx="10"/>
+  <text class="ink" x="335" y="68" text-anchor="middle" font-size="15" font-weight="700">.vocr/sessions</text>
+  <text class="muted" x="335" y="90" text-anchor="middle" font-size="12">reads · edits · off-slice reads</text>
+  <text class="muted" x="335" y="108" text-anchor="middle" font-size="12">report · turns · tokens</text>
+  <rect class="bar-bg" x="258" y="124" width="154" height="10" rx="5"/>
+  <rect class="bar" x="258" y="124" width="132" height="10" rx="5"/>
+  <text class="muted" x="335" y="150" text-anchor="middle" font-size="11">size cap (session_cap_mb) → compact</text>
+
+  <!-- 3 distill -->
+  <rect class="hot" x="470" y="28" width="200" height="144" rx="10"/>
+  <text class="hot-ink" x="570" y="56" text-anchor="middle" font-size="15" font-weight="700">Distill &amp; merge</text>
+  <text class="hot-ink" x="486" y="80" font-size="12">• needed files → context hints</text>
+  <text class="hot-ink" x="486" y="98" font-size="12">• one cheap call: add / refine /</text>
+  <text class="hot-ink" x="498" y="114" font-size="12">remove notes, newer wins</text>
+  <text class="hot-ink" x="486" y="132" font-size="12">• notes on deleted code dropped</text>
+  <text class="hot-ink" x="486" y="150" font-size="12">• protocols deleted afterwards</text>
+
+  <!-- 4 knowledge -->
+  <rect class="know" x="710" y="40" width="150" height="120" rx="10"/>
+  <text class="on-blue" x="785" y="72" text-anchor="middle" font-size="15" font-weight="700">Project</text>
+  <text class="on-blue" x="785" y="92" text-anchor="middle" font-size="15" font-weight="700">knowledge</text>
+  <text class="on-blue" x="785" y="116" text-anchor="middle" font-size="12">capped, decays,</text>
+  <text class="on-blue" x="785" y="134" text-anchor="middle" font-size="12">untrusted context</text>
+
+  <path class="line" d="M200,100 L236,100" marker-end="url(#a)"/>
+  <path class="line" d="M430,100 L466,100" marker-end="url(#a)"/>
+  <path class="line" d="M670,100 L706,100" marker-end="url(#a)"/>
+  <!-- feedback -->
+  <path class="line" d="M785,160 C785,250 110,250 110,164" marker-end="url(#a)"/>
+  <text class="muted" x="447" y="238" text-anchor="middle" font-size="12">better graph slices and briefs for the next tasks → fewer reads, fewer turns, fewer tokens</text>
+  <text class="muted" x="447" y="280" text-anchor="middle" font-size="11">Only promoted tasks teach. Aborted and stale protocols are deleted without learning.</text>
+</svg>
