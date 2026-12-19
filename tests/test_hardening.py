@@ -193,3 +193,16 @@ def test_mcp_negotiates_version_and_annotates_tools():
     assert tools["vocr_promote"]["annotations"]["destructiveHint"] is True
     bad = mcp_server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope"}})
     assert bad["error"]["code"] == -32602
+
+
+def test_environment_failure_blocks_instead_of_retrying():
+    from vocr.models import CheckResult, Decision, Review
+    from vocr.runner import environment_failure
+
+    missing = CheckResult(command="pytest", status="failed", output="'pytest' is not recognized as an internal or external command")
+    review = Review(task_id="T1", attempt=1, decision=Decision.needs_changes, summary="", gate_issues=["Check failed: `pytest`"], checks=[missing])
+    assert environment_failure(review, []) == "`pytest`"
+    red = CheckResult(command="pytest", status="failed", output="1 failed: test_x")
+    first = Review(task_id="T1", attempt=1, decision=Decision.needs_changes, summary="", gate_issues=["Check failed: `pytest`"], checks=[red])
+    assert environment_failure(first, [red]) is None  # the task may be meant to fix it
+    assert environment_failure(first.model_copy(update={"attempt": 2}), [red]) == "`pytest`"

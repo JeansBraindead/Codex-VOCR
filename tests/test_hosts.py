@@ -157,16 +157,27 @@ def test_claude_desktop_skipped_when_folder_missing(tmp_path):
 def test_claude_code_add_and_already_exists(tmp_path):
     calls = []
 
+    registered = {"cmd": None}
+
     def run(cmd, **kwargs):
         calls.append(cmd)
-        if len(calls) == 1:
+        if cmd[1:3] == ["mcp", "get"]:
+            return subprocess.CompletedProcess(cmd, 0, f"vocr:\n  Command: {registered['cmd']}\n", "")
+        if cmd[1:3] == ["mcp", "remove"]:
+            registered["cmd"] = None
+            return subprocess.CompletedProcess(cmd, 0, "Removed", "")
+        if registered["cmd"] is None:
+            registered["cmd"] = cmd[cmd.index("--") + 1]
             return subprocess.CompletedProcess(cmd, 0, "Added", "")
         return subprocess.CompletedProcess(cmd, 1, "", "MCP server vocr already exists in user config")
 
     env = make_env(tmp_path, which=lambda name: "/bin/claude" if name == "claude" else None, run=run)
     assert hosts.claude_code_install(env).ok
-    assert hosts.claude_code_install(env).ok
     assert calls[0] == ["/bin/claude", "mcp", "add", "--scope", "user", "vocr", "--", WIN_EXE, "serve-mcp"]
+    assert hosts.claude_code_install(env).message == "bereits eingetragen (scope user)"
+    registered["cmd"] = "C:/old/vocr.exe"  # stale path from an older install
+    result = hosts.claude_code_install(env)
+    assert result.ok and "ersetzt" in result.message and registered["cmd"] == WIN_EXE
 
 
 def test_claude_code_missing_cli(tmp_path):

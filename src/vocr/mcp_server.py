@@ -113,7 +113,16 @@ TOOLS: list[dict] = [
         "name": "vocr_run",
         "description": "Worker fuer bereite Tasks im Hintergrund starten (Worktree, Checks, Review, Retry). Kehrt sofort zurueck; Fortschritt mit vocr_status.",
         "inputSchema": _schema(
-            {**_REPO, "task_ids": {"type": "array", "items": {"type": "string"}}, "retry": {"type": "boolean"}},
+            {
+                **_REPO,
+                "task_ids": {"type": "array", "items": {"type": "string"}},
+                "retry": {"type": "boolean"},
+                "cost_mode": {
+                    "type": "string",
+                    "enum": ["sparsam", "default", "max"],
+                    "description": "Nur fuer diesen Lauf: Kostenstufe (Modell/Denkaufwand pro Rolle). Nur setzen, wenn der User es sagt.",
+                },
+            },
             ["repo_path"],
         ),
     },
@@ -175,7 +184,7 @@ def _task_view(ctx: Ctx, task) -> dict:
     return {
         "id": task.id,
         "title": task.title,
-        "status": task.status.value,
+        "status": runner.shown_status(task, runner.active_run_pid(ctx) is not None),
         "scope": task.scope,
         "checks": task.checks,
         "depends_on": task.depends_on,
@@ -250,6 +259,8 @@ def tool_run(ctx: Ctx, args: dict) -> dict:
     log.write(f"\n===== vocr run gestartet {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")
     log.flush()
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1", "VOCR_PLAIN": "1"}
+    if args.get("cost_mode") in {"sparsam", "default", "max"}:
+        env["VOCR_COST_MODE"] = args["cost_mode"]
     kwargs: dict[str, Any] = dict(cwd=ctx.paths.root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env)
     try:
         if os.name == "nt":

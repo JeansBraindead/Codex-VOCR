@@ -34,10 +34,17 @@ class Settings(BaseModel):
     context_span_tokens: int = Field(default=900, ge=0)
     codex_command: str = ""  # explicit path to the codex binary (default: PATH lookup)
     claude_command: str = ""
+    # Cost tier, the orchestrator picks model + reasoning effort per role:
+    # sparsam = cheap planner, mid worker/reviewer, escalates on retry;
+    # default = backend defaults; max = strongest model, highest effort everywhere.
+    # Explicit *_model / *_effort settings always win over the tier.
+    cost_mode: Literal["sparsam", "default", "max"] = "default"
     prompt_mode: Literal["inline", "files"] = "inline"  # inline = contract + graph slice appended after the cached prefix
-    planner_model: str = ""  # empty = backend default; also used by the question resolver
+    planner_model: str = ""  # empty = chosen by cost_mode; also used by the question resolver
+    worker_model: str = ""
     reviewer_model: str = ""
-    planner_effort: str = ""  # "", low, medium, high (codex reasoning effort / claude --effort)
+    planner_effort: str = ""  # "", low, medium, high, xhigh, max (codex reasoning effort / claude --effort)
+    worker_effort: str = ""
     reviewer_effort: str = ""
     token_budget_factor: float = Field(default=4.0, ge=0)  # stop retries above factor x median worker tokens; 0 = off
     load_project_docs: bool = True  # let workers read the repo's AGENTS.md/CLAUDE.md conventions

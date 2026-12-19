@@ -134,15 +134,19 @@ def claude_desktop_dir(home: Path) -> Path | None:
 
 
 def resolve_launcher(which: Callable[[str], str | None] = shutil.which) -> tuple[str, list[str]]:
-    """Absolute path of the `vocr` executable, or `python -m vocr` as fallback."""
-    found = which("vocr")
-    if found:
-        return str(Path(found).resolve()), []
+    """Absolute path of the `vocr` executable, or `python -m vocr` as fallback.
+
+    The running install wins over PATH: an older pip/venv `vocr` earlier on
+    PATH must not be registered when the user ran the new one.
+    """
     argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
     if argv0 and argv0.stem.lower() == "vocr":
         for candidate in (argv0, argv0.with_suffix(".exe")):
             if candidate.is_file():
                 return str(candidate.resolve()), []
+    found = which("vocr")
+    if found:
+        return str(Path(found).resolve()), []
     return sys.executable, ["-m", "vocr"]
 
 
@@ -396,7 +400,16 @@ def claude_code_install(env: HostEnv) -> HostResult:
     if proc.returncode == 0:
         return HostResult("claude_code", True, "eingetragen (scope user)")
     if "already exists" in output:
-        return HostResult("claude_code", True, "bereits eingetragen (scope user)")
+        current = _claude(env, "mcp", "get", SERVER_NAME)
+        text = f"{current.stdout}\n{current.stderr}" if current is not None else ""
+        if command.replace("\\", "/").lower() in text.replace("\\", "/").lower():
+            return HostResult("claude_code", True, "bereits eingetragen (scope user)")
+        # Registered with a stale path (old install): replace it.
+        _claude(env, "mcp", "remove", "--scope", "user", SERVER_NAME)
+        again = _claude(env, "mcp", "add", "--scope", "user", SERVER_NAME, "--", command, *args)
+        if again is not None and again.returncode == 0:
+            return HostResult("claude_code", True, "veralteten Eintrag ersetzt (scope user)")
+        return HostResult("claude_code", False, f"`claude mcp add` fehlgeschlagen: {_short(again) if again else 'claude fehlt'}")
     return HostResult("claude_code", False, f"`claude mcp add` fehlgeschlagen: {_short(proc)}")
 
 

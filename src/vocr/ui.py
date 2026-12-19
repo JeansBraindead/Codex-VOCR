@@ -54,6 +54,7 @@ SYMBOLS = {
     "accepted": ("✔", "+", "green"),
     "needs_changes": ("✎", "~", "yellow"),
     "blocked": ("✖", "x", "red"),
+    "abgebrochen": ("⚠", "!", "yellow"),
     "promoted": ("◆", "*", "bright_green"),
     "aborted": ("–", "-", "bright_black"),
 }

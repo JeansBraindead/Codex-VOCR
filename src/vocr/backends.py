@@ -531,6 +531,54 @@ def get_backend(name: str, settings: Settings) -> Backend:
         raise VocrError(f"Unbekanntes Backend '{name}'.") from exc
 
 
+Role = Literal["planner", "worker", "reviewer"]
+
+# cost_mode -> role -> backend -> (model, effort). "" = leave the CLI default.
+# The reviewer is a safety gate and never drops below medium effort.
+_TIERS: dict[str, dict[str, dict[str, tuple[str, str]]]] = {
+    "sparsam": {
+        "planner": {"claude": ("haiku", "low"), "codex": ("", "low")},
+        "worker": {"claude": ("sonnet", "medium"), "codex": ("", "medium")},
+        "reviewer": {"claude": ("sonnet", "medium"), "codex": ("", "medium")},
+    },
+    "default": {},
+    "max": {
+        "planner": {"claude": ("@best", "high"), "codex": ("", "high")},
+        "worker": {"claude": ("@best", "max"), "codex": ("", "xhigh")},
+        "reviewer": {"claude": ("@best", "max"), "codex": ("", "xhigh")},
+    },
+}
+_ESCALATE = {"sparsam": "default", "default": "max", "max": "max"}
+_CLAUDE_HELP: dict[str, str] = {}
+
+
+def _claude_help(executable: str | None) -> str:
+    if not executable:
+        return ""
+    if executable not in _CLAUDE_HELP:
+        try:
+            out = subprocess.run([executable, "--help"], capture_output=True, text=True, errors="replace", timeout=30, check=False)
+            _CLAUDE_HELP[executable] = out.stdout + out.stderr
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+    return _CLAUDE_HELP[executable]
+
+
+def tier_choice(settings: Settings, role: Role, backend_name: str, *, escalate: bool = False, executable: str | None = None) -> tuple[str, str]:
+    """(model, effort) the orchestrator picks for a role; explicit settings win."""
+    mode = _ESCALATE[settings.cost_mode] if escalate else settings.cost_mode
+    model, effort = _TIERS.get(mode, {}).get(role, {}).get(backend_name, ("", ""))
+    if model == "@best":
+        help_text = _claude_help(executable)
+        model = "fable" if "fable" in help_text else "opus"
+    if effort in {"xhigh", "max"} and backend_name == "claude" and effort not in _claude_help(executable):
+        effort = "high"  # older Claude Code without the level
+    explicit_model = getattr(settings, f"{role}_model", "")
+    explicit_effort = getattr(settings, f"{role}_effort", "")
+    backend_model = settings.codex_model if backend_name == "codex" else settings.claude_model
+    return (explicit_model or backend_model or model, explicit_effort or effort)
+
+
 def _apply_role(backend: Backend, *, model: str = "", effort: str = "") -> Backend:
     if model.strip() and hasattr(backend, "model_override"):
         backend.model_override = model.strip()  # type: ignore[attr-defined]
@@ -539,17 +587,19 @@ def _apply_role(backend: Backend, *, model: str = "", effort: str = "") -> Backe
     return backend
 
 
-def worker_backend(settings: Settings) -> Backend:
-    return get_backend(settings.provider, settings)
+def _for_role(backend: Backend, settings: Settings, role: Role, escalate: bool = False) -> Backend:
+    model, effort = tier_choice(settings, role, backend.name, escalate=escalate, executable=getattr(backend, "executable", None))
+    return _apply_role(backend, model=model, effort=effort)
+
+
+def worker_backend(settings: Settings, *, escalate: bool = False) -> Backend:
+    """escalate=True (retry after needs_changes): one cost tier up."""
+    return _for_role(get_backend(settings.provider, settings), settings, "worker", escalate)
 
 
 def planner_backend(settings: Settings) -> Backend:
-    """Planner / question-resolver backend (defaults to worker provider/model)."""
-    return _apply_role(
-        get_backend(settings.provider, settings),
-        model=settings.planner_model,
-        effort=settings.planner_effort,
-    )
+    """Planner / question-resolver backend (worker provider, planner tier)."""
+    return _for_role(get_backend(settings.provider, settings), settings, "planner")
 
 
 def reviewer_backend(settings: Settings) -> Backend:
@@ -561,7 +611,7 @@ def reviewer_backend(settings: Settings) -> Backend:
         other = "claude" if settings.provider == "codex" else "codex"
         candidate = get_backend(other, settings) if other in BACKENDS else None
         backend = candidate if candidate is not None and candidate.available() else worker_backend(settings)
-    return _apply_role(backend, model=settings.reviewer_model, effort=settings.reviewer_effort)
+    return _for_role(backend, settings, "reviewer")
 
 
 # --------------------------------------------------------------------------- structured output
