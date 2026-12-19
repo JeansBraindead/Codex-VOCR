@@ -211,25 +211,95 @@ was pro Rolle aktiv ist. Im Plugin: `vocr_run` mit `cost_mode`.
 
 ## Token-Sparer
 
-- Worker-Prompt ist für jeden Task und Retry byte-identisch (Prompt-Cache);
-  Vertrag und Graph-Ausschnitt hängen dahinter (`prompt_mode inline`), die
-  Dateien im Worktree bleiben die Wahrheit (`.vocr/VOCR_TASK.json`,
-  `VOCR_TASK.md`, `CONTEXT_PACK.txt`, `scope.json`).
-- Worker, Planer und Reviewer laufen isoliert: keine MCP-Server (auch nicht
-  VOCR selbst), nur die nötigen Tools.
-- Inkrementeller Wissensstand: Reviewtes gilt als fest. Retry-Worker bekommen
-  nur die Findings und die betroffenen Dateien; der Reviewer sieht beim
-  Re-Review nur seine offenen Findings und das Delta. Bevor ein inkrementelles
-  „accepted“ zählt, folgt ein vollständiges Abschluss-Review.
+**Wohin Tokens gehen.** Ein Modell liest eine Aufgabe nicht einmal: Jede Runde
+(Datei lesen, Werkzeug starten, nachdenken, antworten) schickt das ganze
+Gespräch erneut. Die Rechnung ist also ungefähr *was eine Rolle lesen muss ×
+wie viele Runden sie braucht × wie viele Aufrufe es gibt*. VOCR drückt auf
+alle drei Faktoren - und nie, indem eine Prüfung wegfällt.
+
+### Graph, Slices und Globs - einfach erklärt
+
+Stell dir vor, du gibst einer neuen Kollegin ein Projekt mit 60 Dateien und
+einen kleinen Auftrag. Du drückst ihr nicht den ganzen Ordner in die Hand,
+sondern sagst: „Diese zwei Dateien sind deine, und mit diesen drei reden sie.“
+Genau dieser Satz ist der **Graph-Slice**. VOCR schreibt ihn automatisch, in
+vier Schritten:
+
+<p align="center"><img src="docs/assets/graph-method.svg" alt="Vier Schritte: Repo als Punkte und Linien kartieren, die Dateien der Aufgabe aufleuchten lassen, Wichtigkeit entlang der Linien fließen lassen, die besten Dateien als Slice ausschneiden - etwa 1.000 statt 126.000 Tokens" width="820"></p>
+
+1. **Das Repo einmal kartieren.** Jede Datei ist ein Punkt. Eine Linie heißt
+   „diese Datei benutzt jene“ (Imports und Aufrufe). Die Karte liegt in
+   `.vocr/graph.json`; danach werden nur Dateien neu gelesen, deren Inhalt
+   sich geändert hat.
+2. **Die Aufgabe aufleuchten lassen.** Die Dateien aus dem Scope der Aufgabe
+   werden festgepinnt. Dateien, die die Wörter der Aufgabe enthalten, leuchten
+   mit auf (Wort-Ranking, BM25).
+3. **Wichtigkeit fließen lassen.** Das Licht breitet sich entlang der Linien
+   aus (Personalized PageRank): Was die Zieldateien benutzen, leuchtet hell,
+   was sie benutzt, ein wenig, weit entfernte Dateien bleiben dunkel. Zentrale
+   Dateien können die Zieldatei nicht überstrahlen.
+4. **Den Slice ausschneiden.** Die besten Dateien bleiben: Zieldateien mit den
+   relevanten Codezeilen (samt Zeilennummern), Nachbarn mit je einer
+   Zusammenfassungszeile. Bei VOCRs eigenem Repo sind das **etwa 1.000 statt
+   etwa 126.000 Tokens**. Der Slice ist eine Landkarte, kein Käfig: Der Worker
+   kann jede nötige Datei trotzdem öffnen (im strikten Modus: anfordern), und
+   VOCR protokolliert, wie oft das passiert, um die nächsten Slices besser zu
+   machen.
+
+**Globs** sind der Zaun um eine Aufgabe:
+
+<p align="center"><img src="docs/assets/scope-globs.svg" alt="Ein Scope ist ein Zaun aus Pfadmustern: Dateien darin dürfen sich ändern, das Scope-Gate lehnt Änderungen außerhalb ab; ein enger Zaun wird in den Slice gepinnt" width="820"></p>
+
+- Ein Glob ist ein Pfadmuster: `src/vocr/ledger.py` ist eine Datei, `src/**`
+  alles unterhalb von `src/`, `*.md` jede Markdown-Datei auf oberster Ebene.
+- Der Worker darf nur Dateien innerhalb des Zauns ändern. Danach prüft das
+  Scope-Gate jede geänderte Datei, auch Umbenennungen.
+- Ein enger Zaun (bis 20 Dateien) wird in den Slice gepinnt: Der Worker
+  startet an der richtigen Datei, statt sie zu suchen. Planer und Visionary
+  dürfen deinen Scope verengen, nie erweitern.
+- Zäune entscheiden auch über Parallelität: Überlappende Aufgaben laufen nie
+  gleichzeitig.
+
+Glossar: **Graph** = die Karte der Dateien und wer wen benutzt · **Slice** =
+der kleine, aufgabenbezogene Ausschnitt dieser Karte · **Glob** = ein
+Pfadmuster · **Seed** = eine Datei, auf die die Aufgabe direkt zeigt ·
+**PageRank** = „Wichtigkeit fließt entlang der Linien“, die Idee hinter der
+frühen Websuche.
+
+### Alle Token-Sparer
+
+**Weniger lesen**
+- Graph-Slice statt Repo-Suche (siehe oben); mit `isolation strict` bekommt
+  der Worker die Zieldateien vollständig und alle anderen nur als Signaturen.
+- Worker, Planer und Reviewer starten abgeschottet: keine MCP-Server (auch
+  nicht VOCR selbst), keine Websuche, keine CLI-Memories, kein Sitzungsverlauf,
+  nur die nötigen Werkzeuge.
+- Inkrementelles Wissen: Reviewte Arbeit gilt als gesetzt. Retry-Worker
+  bekommen nur die Findings und die betroffenen Dateien; beim Re-Review sieht
+  der Reviewer nur seine offenen Findings und das Delta. Bevor ein
+  inkrementelles „accepted“ zählt, läuft ein abschließendes Voll-Review.
+- Retries bekommen nur destillierte Fehlerausgaben, keine kompletten Logs.
+- Projektwissen aus akzeptierten Reviews, verdichtet und gedeckelt, damit es
+  nie zu einem zweiten Repo anwächst.
+
+**Billigere Aufrufe**
+- Der Worker-Prompt ist für jeden Task und Retry byte-identisch und kommt
+  deshalb aus dem Prompt-Cache; Vertrag und Slice hängen dahinter
+  (`prompt_mode inline`). Die Dateien im Worktree bleiben die Quelle der
+  Wahrheit (`.vocr/VOCR_TASK.json`, `VOCR_TASK.md`, `CONTEXT_PACK.txt`,
+  `scope.json`).
+- Kostenstufen nehmen kleinere Modelle und weniger Denkaufwand, wo das reicht
+  (`cost_mode sparsam`).
+
+**Weniger Aufrufe und Runden**
+- Strukturierte Anfragen (`Ziel: ... Arbeitsbereich: ...`) überspringen die
+  Rückfragen; ein `Tasks:`-Abschnitt überspringt sogar den Planer.
+- Planer und Reviewer antworten in einem von der CLI erzwungenen JSON-Schema -
+  keine „bitte als JSON“-Wiederholungen.
 - Baseline-Checks laufen einmal pro Basis-Commit, nicht pro Task.
-- Planer und Reviewer antworten mit CLI-erzwungenem JSON-Schema.
-- Repo-Graph mit BM25-Ranking und Symbol-Spans: Worker bekommen die relevanten
-  Codezeilen statt das Repo zu durchsuchen.
-- Projekt-Memory aus akzeptierten Reviews.
-- Strukturierte Aufträge (`Ziel: ... Arbeitsbereich: ...`) sparen die
-  Klärungs-Aufrufe; ein Abschnitt `Tasks:` spart sogar den Planer.
-- Retry bekommt nur destillierte Fehlerausgabe.
-- Claim-disjunkte Tasks laufen parallel.
+- Aufgaben mit getrennten Zäunen laufen parallel.
+- Retries stoppen, wenn ein Task mehr als `token_budget_factor` × den Median
+  der Worker-Tokens verbraucht.
 
 ## Benchmark
 

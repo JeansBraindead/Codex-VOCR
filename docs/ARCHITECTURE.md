@@ -31,6 +31,10 @@ the Codex app/CLI and Claude Code/Desktop.
 | `ui.py` | terminal output (spinner, colors) |
 | `skill/SKILL.md` | skill for host agents (copy in `plugin/vocr/skills/vocr/`) |
 
+<p align="center"><img src="assets/graph-method.svg" alt="The graph method in four steps: map, light up, let importance flow, cut the slice" width="820"></p>
+
+How `context.py` picks a worker's context, step by step (plain-language version in the README, section "Token savers").
+
 ## Task state machine
 
 ```mermaid

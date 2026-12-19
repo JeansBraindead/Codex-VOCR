@@ -1,0 +1,245 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 820" width="880" height="820" role="img" aria-labelledby="t d">
+  <title id="t">How VOCR picks context: the graph method</title>
+  <desc id="d">Four steps. 1: every file of the repo is a dot, a line means one file uses another. 2: the task lights up its own files (pinned by the scope) and files that share its words. 3: importance flows along the lines, so close neighbours light up too, far files stay dark. 4: the top files become the slice: code lines for the target files, one summary line for the neighbours. On VOCR itself that is about 1,000 tokens instead of about 126,000 for the whole repo.</desc>
+
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+    .panel { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1; }
+    .edge { stroke: #c4cbd3; stroke-width: 1.5; }
+    .edge-hot { stroke: #257de0; stroke-width: 2.2; }
+    .node { fill: #ffffff; stroke: #8c959f; stroke-width: 1.5; }
+    .node-dim { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.2; }
+    .seed { fill: #f47230; stroke: #ffffff; stroke-width: 2; }
+    .rank { fill: #257de0; stroke: #ffffff; stroke-width: 2; }
+    .ring { fill: none; stroke: #f47230; stroke-width: 2; stroke-dasharray: 3 3; }
+    .ink { fill: #191919; } .muted { fill: #666666; } .faint { fill: #a0a7af; }
+    .num { fill: #ffffff; font-weight: 700; }
+    .bar-a { fill: #c4cbd3; } .bar-b { fill: #f47230; }
+    .fence { fill: none; stroke: #f47230; stroke-width: 2; stroke-dasharray: 6 4; }
+    .ok { fill: #1a7f37; } .no { fill: #cf222e; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .panel { fill: #161b22; stroke: #30363d; }
+      .edge { stroke: #30363d; } .edge-hot { stroke: #338ced; }
+      .node { fill: #0d1117; stroke: #8b949e; } .node-dim { fill: #0d1117; stroke: #30363d; }
+      .seed { fill: #e76624; stroke: #0d1117; } .rank { fill: #338ced; stroke: #0d1117; }
+      .ring { stroke: #e76624; }
+      .ink { fill: #efefef; } .muted { fill: #9c9c9c; } .faint { fill: #6e7681; }
+      .num { fill: #ffffff; }
+      .bar-a { fill: #30363d; } .bar-b { fill: #e76624; }
+      .fence { stroke: #e76624; }
+      .ok { fill: #3fb950; } .no { fill: #f85149; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="879" height="819" rx="14"/>
+  <text class="ink" x="24" y="40" font-size="19" font-weight="700">How VOCR decides what a worker gets to read</text>
+  <text class="muted" x="24" y="62" font-size="13">Task: "The ledger should count events of one type." Scope: src/vocr/ledger.py, tests/test_ledger.py</text>
+  <rect class="panel" x="20" y="84" width="410" height="300" rx="12"/>
+  <circle class="seed" cx="46" cy="112" r="13"/><text class="num" x="46" y="117" text-anchor="middle" font-size="13">1</text>
+  <text class="ink" x="68" y="117" font-size="15" font-weight="700">Map the repo once</text>
+  <text class="muted" x="38" y="140" font-size="12">Each file is a dot. A line means "this file uses that one"</text>
+  <text class="muted" x="38" y="156" font-size="12">(imports, calls). Only changed files are re-read later.</text>
+  <line class="edge" x1="115" y1="220" x2="215" y2="255"/>
+  <line class="edge" x1="215" y1="255" x2="325" y2="215"/>
+  <line class="edge" x1="215" y1="255" x2="325" y2="300"/>
+  <line class="edge" x1="215" y1="335" x2="215" y2="255"/>
+  <line class="edge" x1="215" y1="335" x2="325" y2="215"/>
+  <line class="edge" x1="215" y1="335" x2="385" y2="350"/>
+  <line class="edge" x1="215" y1="335" x2="275" y2="365"/>
+  <line class="edge" x1="215" y1="335" x2="355" y2="258"/>
+  <line class="edge" x1="215" y1="335" x2="145" y2="370"/>
+  <line class="edge" x1="95" y1="335" x2="215" y2="335"/>
+  <line class="edge" x1="95" y1="335" x2="50" y2="305"/>
+  <line class="edge" x1="95" y1="335" x2="55" y2="375"/>
+  <line class="edge" x1="355" y1="258" x2="325" y2="215"/>
+  <line class="edge" x1="110" y1="280" x2="325" y2="215"/>
+  <line class="edge" x1="110" y1="280" x2="215" y2="255"/>
+  <line class="edge" x1="385" y1="350" x2="325" y2="300"/>
+  <line class="edge" x1="55" y1="375" x2="325" y2="300"/>
+  <circle class="node" cx="215" cy="255" r="8.0"/>
+  <text class="muted" x="215" y="242.0" font-size="10.5" text-anchor="middle">ledger.py</text>
+  <circle class="node" cx="115" cy="220" r="8.0"/>
+  <text class="muted" x="115" y="207.0" font-size="10.5" text-anchor="middle">test_ledger.py</text>
+  <circle class="node" cx="325" cy="215" r="8.0"/>
+  <text class="muted" x="325" y="202.0" font-size="10.5" text-anchor="middle">models.py</text>
+  <circle class="node" cx="325" cy="300" r="8.0"/>
+  <text class="muted" x="325" y="287.0" font-size="10.5" text-anchor="middle">config.py</text>
+  <circle class="node" cx="215" cy="335" r="8.0"/>
+  <text class="muted" x="215" y="322.0" font-size="10.5" text-anchor="middle">runner.py</text>
+  <circle class="node" cx="95" cy="335" r="8.0"/>
+  <text class="muted" x="95" y="322.0" font-size="10.5" text-anchor="middle">cli.py</text>
+  <circle class="node" cx="385" cy="350" r="8.0"/>
+  <text class="muted" x="385" y="337.0" font-size="10.5" text-anchor="middle">guards.py</text>
+  <circle class="node" cx="355" cy="258" r="8.0"/>
+  <text class="muted" x="355" y="245.0" font-size="10.5" text-anchor="middle">context.py</text>
+  <circle class="node" cx="110" cy="280" r="8.0"/>
+  <text class="muted" x="110" y="267.0" font-size="10.5" text-anchor="middle">memory.py</text>
+  <circle class="node" cx="275" cy="365" r="8.0"/>
+  <text class="muted" x="275" y="352.0" font-size="10.5" text-anchor="middle">backends.py</text>
+  <circle class="node" cx="145" cy="370" r="8.0"/>
+  <text class="muted" x="145" y="357.0" font-size="10.5" text-anchor="middle">prompts.py</text>
+  <circle class="node" cx="55" cy="375" r="8.0"/>
+  <text class="muted" x="55" y="362.0" font-size="10.5" text-anchor="middle">hosts.py</text>
+  <circle class="node" cx="395" cy="185" r="8.0"/>
+  <text class="muted" x="395" y="172.0" font-size="10.5" text-anchor="middle">README.md</text>
+  <circle class="node" cx="50" cy="305" r="8.0"/>
+  <text class="muted" x="50" y="292.0" font-size="10.5" text-anchor="middle">ui.py</text>
+  <rect class="panel" x="450" y="84" width="410" height="300" rx="12"/>
+  <circle class="seed" cx="476" cy="112" r="13"/><text class="num" x="476" y="117" text-anchor="middle" font-size="13">2</text>
+  <text class="ink" x="498" y="117" font-size="15" font-weight="700">Light up the task</text>
+  <text class="muted" x="468" y="140" font-size="12">The scope pins the target files (ring). Files sharing</text>
+  <text class="muted" x="468" y="156" font-size="12">the task's words light up too (word ranking, BM25).</text>
+  <line class="edge" x1="545" y1="220" x2="645" y2="255"/>
+  <line class="edge" x1="645" y1="255" x2="755" y2="215"/>
+  <line class="edge" x1="645" y1="255" x2="755" y2="300"/>
+  <line class="edge" x1="645" y1="335" x2="645" y2="255"/>
+  <line class="edge" x1="645" y1="335" x2="755" y2="215"/>
+  <line class="edge" x1="645" y1="335" x2="815" y2="350"/>
+  <line class="edge" x1="645" y1="335" x2="705" y2="365"/>
+  <line class="edge" x1="645" y1="335" x2="785" y2="258"/>
+  <line class="edge" x1="645" y1="335" x2="575" y2="370"/>
+  <line class="edge" x1="525" y1="335" x2="645" y2="335"/>
+  <line class="edge" x1="525" y1="335" x2="480" y2="305"/>
+  <line class="edge" x1="525" y1="335" x2="485" y2="375"/>
+  <line class="edge" x1="785" y1="258" x2="755" y2="215"/>
+  <line class="edge" x1="540" y1="280" x2="755" y2="215"/>
+  <line class="edge" x1="540" y1="280" x2="645" y2="255"/>
+  <line class="edge" x1="815" y1="350" x2="755" y2="300"/>
+  <line class="edge" x1="485" y1="375" x2="755" y2="300"/>
+  <circle class="ring" cx="645" cy="255" r="17"/>
+  <circle class="seed" cx="645" cy="255" r="11.0"/>
+  <text class="ink" x="645" y="239.0" font-size="10.5" text-anchor="middle">ledger.py</text>
+  <circle class="ring" cx="545" cy="220" r="17"/>
+  <circle class="seed" cx="545" cy="220" r="11.0"/>
+  <text class="ink" x="545" y="204.0" font-size="10.5" text-anchor="middle">test_ledger.py</text>
+  <circle class="node" cx="755" cy="215" r="8.0"/>
+  <text class="muted" x="755" y="202.0" font-size="10.5" text-anchor="middle">models.py</text>
+  <circle class="node" cx="755" cy="300" r="8.0"/>
+  <text class="muted" x="755" y="287.0" font-size="10.5" text-anchor="middle">config.py</text>
+  <circle class="node" cx="645" cy="335" r="8.0"/>
+  <text class="muted" x="645" y="322.0" font-size="10.5" text-anchor="middle">runner.py</text>
+  <circle class="node" cx="525" cy="335" r="8.0"/>
+  <text class="muted" x="525" y="322.0" font-size="10.5" text-anchor="middle">cli.py</text>
+  <circle class="node" cx="815" cy="350" r="8.0"/>
+  <text class="muted" x="815" y="337.0" font-size="10.5" text-anchor="middle">guards.py</text>
+  <circle class="node" cx="785" cy="258" r="8.0"/>
+  <text class="muted" x="785" y="245.0" font-size="10.5" text-anchor="middle">context.py</text>
+  <circle class="seed" cx="540" cy="280" r="8.0"/>
+  <text class="ink" x="540" y="267.0" font-size="10.5" text-anchor="middle">memory.py</text>
+  <circle class="node" cx="705" cy="365" r="8.0"/>
+  <text class="muted" x="705" y="352.0" font-size="10.5" text-anchor="middle">backends.py</text>
+  <circle class="node" cx="575" cy="370" r="8.0"/>
+  <text class="muted" x="575" y="357.0" font-size="10.5" text-anchor="middle">prompts.py</text>
+  <circle class="node" cx="485" cy="375" r="8.0"/>
+  <text class="muted" x="485" y="362.0" font-size="10.5" text-anchor="middle">hosts.py</text>
+  <circle class="node" cx="825" cy="185" r="8.0"/>
+  <text class="muted" x="825" y="172.0" font-size="10.5" text-anchor="middle">README.md</text>
+  <circle class="node" cx="480" cy="305" r="8.0"/>
+  <text class="muted" x="480" y="292.0" font-size="10.5" text-anchor="middle">ui.py</text>
+  <rect class="panel" x="20" y="400" width="410" height="300" rx="12"/>
+  <circle class="seed" cx="46" cy="428" r="13"/><text class="num" x="46" y="433" text-anchor="middle" font-size="13">3</text>
+  <text class="ink" x="68" y="433" font-size="15" font-weight="700">Let importance flow</text>
+  <text class="muted" x="38" y="456" font-size="12">Light spreads along the lines (personalized PageRank):</text>
+  <text class="muted" x="38" y="472" font-size="12">direct neighbours glow, far-away files stay dark.</text>
+  <line class="edge-hot" x1="115" y1="536" x2="215" y2="571"/>
+  <line class="edge-hot" x1="215" y1="571" x2="325" y2="531"/>
+  <line class="edge-hot" x1="215" y1="571" x2="325" y2="616"/>
+  <line class="edge-hot" x1="215" y1="651" x2="215" y2="571"/>
+  <line class="edge" x1="215" y1="651" x2="325" y2="531"/>
+  <line class="edge" x1="215" y1="651" x2="385" y2="666"/>
+  <line class="edge" x1="215" y1="651" x2="275" y2="681"/>
+  <line class="edge" x1="215" y1="651" x2="355" y2="574"/>
+  <line class="edge" x1="215" y1="651" x2="145" y2="686"/>
+  <line class="edge" x1="95" y1="651" x2="215" y2="651"/>
+  <line class="edge" x1="95" y1="651" x2="50" y2="621"/>
+  <line class="edge" x1="95" y1="651" x2="55" y2="691"/>
+  <line class="edge" x1="355" y1="574" x2="325" y2="531"/>
+  <line class="edge-hot" x1="110" y1="596" x2="325" y2="531"/>
+  <line class="edge-hot" x1="110" y1="596" x2="215" y2="571"/>
+  <line class="edge" x1="385" y1="666" x2="325" y2="616"/>
+  <line class="edge" x1="55" y1="691" x2="325" y2="616"/>
+  <circle class="seed" cx="215" cy="571" r="11.0"/>
+  <text class="ink" x="215" y="555.0" font-size="10.5" text-anchor="middle">ledger.py</text>
+  <circle class="seed" cx="115" cy="536" r="11.0"/>
+  <text class="ink" x="115" y="520.0" font-size="10.5" text-anchor="middle">test_ledger.py</text>
+  <circle class="rank" cx="325" cy="531" r="11.3"/>
+  <text class="ink" x="325" y="514.7" font-size="10.5" text-anchor="middle">models.py</text>
+  <circle class="rank" cx="325" cy="616" r="11.8"/>
+  <text class="ink" x="325" y="599.2" font-size="10.5" text-anchor="middle">config.py</text>
+  <circle class="rank" cx="215" cy="651" r="8.7"/>
+  <text class="ink" x="215" y="637.3" font-size="10.5" text-anchor="middle">runner.py</text>
+  <circle class="rank" cx="95" cy="651" r="5.5"/>
+  <text class="ink" x="95" y="640.5" font-size="10.5" text-anchor="middle">cli.py</text>
+  <circle class="rank" cx="385" cy="666" r="7.4"/>
+  <text class="ink" x="385" y="653.6" font-size="10.5" text-anchor="middle">guards.py</text>
+  <circle class="rank" cx="355" cy="574" r="6.8"/>
+  <text class="ink" x="355" y="562.2" font-size="10.5" text-anchor="middle">context.py</text>
+  <circle class="seed" cx="110" cy="596" r="7.4"/>
+  <text class="ink" x="110" y="583.6" font-size="10.5" text-anchor="middle">memory.py</text>
+  <circle class="rank" cx="275" cy="681" r="5.5"/>
+  <text class="ink" x="275" y="670.5" font-size="10.5" text-anchor="middle">backends.py</text>
+  <circle class="rank" cx="145" cy="686" r="5.5"/>
+  <text class="ink" x="145" y="675.5" font-size="10.5" text-anchor="middle">prompts.py</text>
+  <circle class="rank" cx="55" cy="691" r="7.1"/>
+  <text class="ink" x="55" y="678.9" font-size="10.5" text-anchor="middle">hosts.py</text>
+  <circle class="node" cx="395" cy="501" r="8.0"/>
+  <text class="muted" x="395" y="488.0" font-size="10.5" text-anchor="middle">README.md</text>
+  <circle class="node" cx="50" cy="621" r="8.0"/>
+  <text class="muted" x="50" y="608.0" font-size="10.5" text-anchor="middle">ui.py</text>
+  <rect class="panel" x="450" y="400" width="410" height="300" rx="12"/>
+  <circle class="seed" cx="476" cy="428" r="13"/><text class="num" x="476" y="433" text-anchor="middle" font-size="13">4</text>
+  <text class="ink" x="498" y="433" font-size="15" font-weight="700">Cut the slice</text>
+  <text class="muted" x="468" y="456" font-size="12">The top files are kept. Targets come with their code lines,</text>
+  <text class="muted" x="468" y="472" font-size="12">neighbours with one summary line. Everything else: left out.</text>
+  <line class="edge-hot" x1="545" y1="536" x2="645" y2="571"/>
+  <line class="edge-hot" x1="645" y1="571" x2="755" y2="531"/>
+  <line class="edge-hot" x1="645" y1="571" x2="755" y2="616"/>
+  <line class="edge-hot" x1="645" y1="651" x2="645" y2="571"/>
+  <line class="edge" x1="645" y1="651" x2="755" y2="531"/>
+  <line class="edge" x1="645" y1="651" x2="815" y2="666"/>
+  <line class="edge" x1="645" y1="651" x2="705" y2="681"/>
+  <line class="edge" x1="645" y1="651" x2="785" y2="574"/>
+  <line class="edge" x1="645" y1="651" x2="575" y2="686"/>
+  <line class="edge" x1="525" y1="651" x2="645" y2="651"/>
+  <line class="edge" x1="525" y1="651" x2="480" y2="621"/>
+  <line class="edge" x1="525" y1="651" x2="485" y2="691"/>
+  <line class="edge" x1="785" y1="574" x2="755" y2="531"/>
+  <line class="edge" x1="540" y1="596" x2="755" y2="531"/>
+  <line class="edge" x1="540" y1="596" x2="645" y2="571"/>
+  <line class="edge" x1="815" y1="666" x2="755" y2="616"/>
+  <line class="edge" x1="485" y1="691" x2="755" y2="616"/>
+  <circle class="seed" cx="645" cy="571" r="10.0"/>
+  <text class="ink" x="645" y="556.0" font-size="10.5" text-anchor="middle">ledger.py</text>
+  <circle class="seed" cx="545" cy="536" r="10.0"/>
+  <text class="ink" x="545" y="521.0" font-size="10.5" text-anchor="middle">test_ledger.py</text>
+  <circle class="rank" cx="755" cy="531" r="10.0"/>
+  <text class="ink" x="755" y="516.0" font-size="10.5" text-anchor="middle">models.py</text>
+  <circle class="rank" cx="755" cy="616" r="10.0"/>
+  <text class="ink" x="755" y="601.0" font-size="10.5" text-anchor="middle">config.py</text>
+  <circle class="rank" cx="645" cy="651" r="10.0"/>
+  <text class="ink" x="645" y="636.0" font-size="10.5" text-anchor="middle">runner.py</text>
+  <circle class="node-dim" cx="525" cy="651" r="6.0"/>
+  <text class="faint" x="525" y="640.0" font-size="10.5" text-anchor="middle">cli.py</text>
+  <circle class="rank" cx="815" cy="666" r="10.0"/>
+  <text class="ink" x="815" y="651.0" font-size="10.5" text-anchor="middle">guards.py</text>
+  <circle class="node-dim" cx="785" cy="574" r="6.0"/>
+  <text class="faint" x="785" y="563.0" font-size="10.5" text-anchor="middle">context.py</text>
+  <circle class="node-dim" cx="540" cy="596" r="6.0"/>
+  <text class="faint" x="540" y="585.0" font-size="10.5" text-anchor="middle">memory.py</text>
+  <circle class="node-dim" cx="705" cy="681" r="6.0"/>
+  <text class="faint" x="705" y="670.0" font-size="10.5" text-anchor="middle">backends.py</text>
+  <circle class="node-dim" cx="575" cy="686" r="6.0"/>
+  <text class="faint" x="575" y="675.0" font-size="10.5" text-anchor="middle">prompts.py</text>
+  <circle class="node-dim" cx="485" cy="691" r="6.0"/>
+  <text class="faint" x="485" y="680.0" font-size="10.5" text-anchor="middle">hosts.py</text>
+  <circle class="node-dim" cx="825" cy="501" r="6.0"/>
+  <text class="faint" x="825" y="490.0" font-size="10.5" text-anchor="middle">README.md</text>
+  <circle class="node-dim" cx="480" cy="621" r="6.0"/>
+  <text class="faint" x="480" y="610.0" font-size="10.5" text-anchor="middle">ui.py</text>
+  <text class="ink" x="24" y="728" font-size="14" font-weight="700">What the worker starts with, measured on VOCR's own repo (59 files)</text>
+  <rect class="bar-a" x="24" y="742" width="830" height="20" rx="4"/>
+  <text class="ink" x="32" y="757" font-size="12">whole repo ≈ 126,000 tokens</text>
+  <rect class="bar-b" x="24" y="770" width="7" height="20" rx="3"/>
+  <text class="ink" x="40" y="785" font-size="12">graph slice ≈ 1,000 tokens - a map, not a cage: the worker can still open (strict mode: request) any file it needs</text>
+</svg>
