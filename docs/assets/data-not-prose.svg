@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 500" width="880" height="500" role="img" aria-labelledby="t d">
+  <title id="t">Data, not prose</title>
+  <desc id="d">Roles never pass sentences to each other. Each hand-off is a small typed record: the task contract, the worker result, the review, and one ledger event per step. The records are validated; decisions read fields, not sentences; the ledger is append-only and replayed after a crash.</desc>
+
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.2; }
+    .prose { fill: #fbefef; stroke: #e5b8b8; stroke-width: 1.2; }
+    .hot { fill: #fff4ec; stroke: #f47230; stroke-width: 1.5; }
+    .know { fill: #257de0; }
+    .ink { fill: #191919; } .muted { fill: #666666; } .on { fill: #ffffff; }
+    .key { fill: #0a63c9; } .str { fill: #8a4b08; } .punc { fill: #666666; }
+    .strike { stroke: #cf222e; stroke-width: 2; }
+    .no { fill: #cf222e; } .ok { fill: #1a7f37; }
+    .line { stroke: #8c959f; stroke-width: 2; fill: none; } .arrow { fill: #8c959f; }
+    .pile { fill: #e6e9ed; stroke: #c4cbd3; stroke-width: 1; }
+    .cap { stroke: #f47230; stroke-width: 2; stroke-dasharray: 5 4; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .card { fill: #161b22; stroke: #30363d; }
+      .prose { fill: #2b1618; stroke: #5c2b2e; }
+      .hot { fill: #2a1a10; stroke: #e76624; }
+      .know { fill: #338ced; }
+      .ink { fill: #efefef; } .muted { fill: #9c9c9c; }
+      .key { fill: #79c0ff; } .str { fill: #e3b341; } .punc { fill: #8b949e; }
+      .strike { stroke: #f85149; } .no { fill: #f85149; } .ok { fill: #3fb950; }
+      .line { stroke: #6e7681; } .arrow { fill: #6e7681; }
+      .pile { fill: #21262d; stroke: #30363d; }
+      .cap { stroke: #e76624; }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="879" height="499" rx="14"/>
+  <text class="ink" x="24" y="40" font-size="19" font-weight="700">Data, not prose: what actually travels between the roles</text>
+  <rect class="prose" x="24" y="58" width="832" height="54" rx="10"/>
+  <text class="no" x="40" y="82" font-size="16" font-weight="700">✗</text>
+  <text class="muted" x="62" y="81" font-size="12.5" font-style="italic">"Hi! Could you please add a method to the ledger that counts events of a type? Only touch ledger.py and its test,</text>
+  <text class="muted" x="62" y="99" font-size="12.5" font-style="italic">and run the tests afterwards. Oh, and the reviewer said last time that ..."  - ambiguous, unverifiable, re-read every turn</text>
+  <rect class="card" x="24" y="130" width="264" height="196" rx="10"/>
+  <text class="ink" x="38" y="154" font-size="14" font-weight="700">1 · Contract</text>
+  <text class="muted" x="38" y="172" font-size="11.5">VOCR_TASK.json → worker</text>
+  <text class="mono" x="38" y="196" font-size="10.8" xml:space="preserve"><tspan class="punc">{</tspan></text>
+  <text class="mono" x="38" y="211" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;task_id&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">&quot;T2&quot;</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="38" y="226" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;scope&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">[&quot;src/vocr/ledger.py&quot;, ...]</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="38" y="241" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;acceptance&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">[&quot;counts correctly&quot;]</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="38" y="256" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;checks&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">[&quot;run_tests.py ...&quot;]</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="38" y="271" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;non_goals&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">[&quot;no new deps&quot;]</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="38" y="286" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;feedback&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">[]</tspan><tspan class="punc"></tspan></text>
+  <text class="mono" x="38" y="301" font-size="10.8" xml:space="preserve"><tspan class="punc">}</tspan></text>
+  <rect class="card" x="308" y="130" width="264" height="196" rx="10"/>
+  <text class="ink" x="322" y="154" font-size="14" font-weight="700">2 · Worker result</text>
+  <text class="muted" x="322" y="172" font-size="11.5">last line of the worker</text>
+  <text class="mono" x="322" y="196" font-size="10.8" xml:space="preserve"><tspan class="punc">VOCR_RESULT {</tspan></text>
+  <text class="mono" x="322" y="211" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;status&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">&quot;done&quot;</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="322" y="226" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;summary&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">&quot;added count_events&quot;</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="322" y="241" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;questions&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">[]</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="322" y="256" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;context_requests&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">[]</tspan><tspan class="punc"></tspan></text>
+  <text class="mono" x="322" y="271" font-size="10.8" xml:space="preserve"><tspan class="punc">}</tspan></text>
+  <rect class="card" x="592" y="130" width="264" height="196" rx="10"/>
+  <text class="ink" x="606" y="154" font-size="14" font-weight="700">3 · Review</text>
+  <text class="muted" x="606" y="172" font-size="11.5">JSON schema, enforced by the CLI</text>
+  <text class="mono" x="606" y="196" font-size="10.8" xml:space="preserve"><tspan class="punc">{</tspan></text>
+  <text class="mono" x="606" y="211" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;decision&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">&quot;accepted&quot;</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="606" y="226" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;findings&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">[{</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="606" y="241" font-size="10.8" xml:space="preserve"><tspan class="punc">    </tspan><tspan class="key">&quot;severity&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">&quot;low&quot;</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="606" y="256" font-size="10.8" xml:space="preserve"><tspan class="punc">    </tspan><tspan class="key">&quot;path&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">&quot;tests/test_ledger.py&quot;</tspan><tspan class="punc">,</tspan></text>
+  <text class="mono" x="606" y="271" font-size="10.8" xml:space="preserve"><tspan class="punc">    </tspan><tspan class="key">&quot;line&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">12</tspan><tspan class="punc"></tspan></text>
+  <text class="mono" x="606" y="286" font-size="10.8" xml:space="preserve"><tspan class="punc">  }],</tspan></text>
+  <text class="mono" x="606" y="301" font-size="10.8" xml:space="preserve"><tspan class="punc">  </tspan><tspan class="key">&quot;reviewed_ref&quot;</tspan><tspan class="punc">: </tspan><tspan class="str">&quot;f71d24f&quot;</tspan><tspan class="punc"></tspan></text>
+  <text class="mono" x="606" y="316" font-size="10.8" xml:space="preserve"><tspan class="punc">}</tspan></text>
+  <path class="line" d="M290,228 L304,228" marker-end="url(#a)"/>
+  <path class="line" d="M574,228 L588,228" marker-end="url(#a)"/>
+  <rect class="hot" x="24" y="342" width="832" height="58" rx="10"/>
+  <text class="ink" x="40" y="364" font-size="14" font-weight="700">4 · Ledger  <tspan class="muted" font-weight="400" font-size="11.5">.vocr/ledger.jsonl - one event per line, append-only</tspan></text>
+  <text class="mono" x="40" y="386" font-size="10.8" xml:space="preserve"><tspan class="punc">{</tspan><tspan class="key">&quot;type&quot;</tspan><tspan class="punc">:</tspan><tspan class="str">&quot;review_recorded&quot;</tspan><tspan class="punc">,</tspan><tspan class="key">&quot;payload&quot;</tspan><tspan class="punc">:{</tspan><tspan class="key">&quot;task_id&quot;</tspan><tspan class="punc">:</tspan><tspan class="str">&quot;T2&quot;</tspan><tspan class="punc">,</tspan><tspan class="key">&quot;decision&quot;</tspan><tspan class="punc">:</tspan><tspan class="str">&quot;accepted&quot;</tspan><tspan class="punc">, ...},</tspan><tspan class="key">&quot;created_at&quot;</tspan><tspan class="punc">:</tspan><tspan class="str">&quot;2026-12-19T11:45Z&quot;</tspan><tspan class="punc">}</tspan></text>
+  <text class="ok" x="24" y="428" font-size="13" font-weight="700">✓ <tspan class="ink">Checked, not trusted</tspan></text>
+  <text class="muted" x="24" y="447" font-size="11">Pydantic + CLI schema: a wrong shape is</text>
+  <text class="muted" x="24" y="462" font-size="11">rejected, never half-understood.</text>
+  <text class="ok" x="236" y="428" font-size="13" font-weight="700">✓ <tspan class="ink">Fields decide, not sentences</tspan></text>
+  <text class="muted" x="236" y="447" font-size="11">Promote needs decision = accepted AND</text>
+  <text class="muted" x="236" y="462" font-size="11">reviewed_ref = branch head.</text>
+  <text class="ok" x="448" y="428" font-size="13" font-weight="700">✓ <tspan class="ink">Short and cache-friendly</tspan></text>
+  <text class="muted" x="448" y="447" font-size="11">No greetings, no repetition. The fixed</text>
+  <text class="muted" x="448" y="462" font-size="11">worker prompt stays byte-identical.</text>
+  <text class="ok" x="660" y="428" font-size="13" font-weight="700">✓ <tspan class="ink">Crash-safe</tspan></text>
+  <text class="muted" x="660" y="447" font-size="11">State = replay of the ledger. A crash</text>
+  <text class="muted" x="660" y="462" font-size="11">loses nothing; the run resumes.</text>
+  <text class="muted" x="24" y="488" font-size="11">Free text only lives inside short fields (summary, finding body). Humans get a Markdown mirror (VOCR_TASK.md); models get the record.</text>
+</svg>

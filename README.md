@@ -277,6 +277,57 @@ small, task-specific cut of that map · **glob** = a path pattern ·
 **seed** = a file the task points at directly · **PageRank** = "importance
 flows along the lines", the idea behind early web search.
 
+### Data, not prose
+
+Roles never talk to each other in sentences. Every hand-off is a small typed
+record that VOCR validates before anyone acts on it:
+
+<p align="center"><img src="docs/assets/data-not-prose.svg" alt="Four records travel between the roles: task contract, worker result, review and ledger event - validated, fields decide, append-only" width="820"></p>
+
+- **Contract** (`.vocr/VOCR_TASK.json`): task id, goal, scope globs,
+  acceptance criteria, the checks you typed, non-goals, retry feedback.
+- **Worker result** (the `VOCR_RESULT {...}` line): `done`, `needs_info` or
+  `blocked`, plus open questions and files it needs.
+- **Review** (JSON schema enforced by the CLI): `accepted`,
+  `needs_changes` or `blocked`, findings with severity, path and line, and
+  the exact commit that was reviewed.
+- **Ledger** (`.vocr/ledger.jsonl`): one event per line, append-only. The
+  current state is a replay of it, so a crash loses nothing.
+
+Why this saves tokens *and* errors: no greetings or repetition to pay for;
+a wrong shape is rejected instead of half-understood; decisions read fields,
+never sentences (promote needs `decision = accepted` **and** the reviewed
+commit = branch head); the fixed worker prompt stays byte-identical for the
+cache. Free text only lives inside short fields such as `summary`; humans
+get a Markdown mirror (`VOCR_TASK.md`).
+
+### Compiling knowledge: smarter, not bigger
+
+VOCR learns from every promoted task, but it compiles what it learns instead
+of hoarding it - like a good engineer who keeps a short notebook, not a copy
+of every chat:
+
+<p align="center"><img src="docs/assets/knowledge-compile.svg" alt="Measured: 13 protocols with 26 KB compiled into 5.7 KB of project knowledge with hard caps; each call reads at most 3 notes" width="820"></p>
+
+- Every model call leaves a compact protocol (files read and edited, reads
+  outside the slice, findings, turns, tokens) in `.vocr/sessions/`.
+- When that folder passes `session_cap_mb`, VOCR compiles it: the files a
+  task really needed become **file hints** that sharpen future slices, and
+  one cheap model call compares the new lessons with what is already known -
+  add, refine or remove, newer wins. Then the protocols are deleted.
+- Measured on the benchmark repo: 13 protocols (26 KB) → 5 file hints,
+  1 new note, 2 refined notes; 10 protocols deleted; project knowledge
+  5.7 KB.
+- **It cannot bloat what a role reads:** each call gets at most 3 notes
+  (≈ 600 tokens), ranked against its task - no matter how much is stored.
+- **It cannot bloat the disk:** same lesson = same ID (no duplicates);
+  notes about files that no longer exist are dropped; hard caps of 150 notes
+  and 300 file hints push the oldest out; the ledger is compacted above
+  5 MB and `run.log` rotates at 1 MB.
+- Only promoted tasks teach; aborted or stale protocols are deleted
+  unread. Knowledge is untrusted context: it guides slices and briefs, it
+  never overrides a contract or a gate.
+
 ### All token savers
 
 **Less to read**

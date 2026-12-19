@@ -108,6 +108,10 @@ With `isolation normal` the worker runs in the full task worktree. With
 
 <p align="center"><img src="assets/knowledge-loop.svg" alt="Knowledge loop: session records are distilled at the size cap into project knowledge and context hints, which produce better slices" width="820"></p>
 
+<p align="center"><img src="assets/data-not-prose.svg" alt="Typed hand-off records: contract, worker result, review, ledger event" width="820"></p>
+
+<p align="center"><img src="assets/knowledge-compile.svg" alt="Knowledge compilation with hard caps and four anti-bloat valves" width="820"></p>
+
 - `sessions.record` stores one compact JSON per model call in
   `.vocr/sessions/`: role, backend, exit code, files read/edited (parsed from
   Claude stream-json tool calls or Codex `--json` events), slice files, reads

@@ -63,8 +63,8 @@
   <rect class="know" x="710" y="40" width="150" height="120" rx="10"/>
   <text class="on-blue" x="785" y="72" text-anchor="middle" font-size="15" font-weight="700">Project</text>
   <text class="on-blue" x="785" y="92" text-anchor="middle" font-size="15" font-weight="700">knowledge</text>
-  <text class="on-blue" x="785" y="116" text-anchor="middle" font-size="12">capped, decays,</text>
-  <text class="on-blue" x="785" y="134" text-anchor="middle" font-size="12">untrusted context</text>
+  <text class="on-blue" x="785" y="116" text-anchor="middle" font-size="12">capped, oldest</text>
+  <text class="on-blue" x="785" y="134" text-anchor="middle" font-size="12">fall out first</text>
 
   <path class="line" d="M200,100 L236,100" marker-end="url(#a)"/>
   <path class="line" d="M430,100 L466,100" marker-end="url(#a)"/>

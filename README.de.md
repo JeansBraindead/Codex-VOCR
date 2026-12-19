@@ -266,6 +266,64 @@ Pfadmuster · **Seed** = eine Datei, auf die die Aufgabe direkt zeigt ·
 **PageRank** = „Wichtigkeit fließt entlang der Linien“, die Idee hinter der
 frühen Websuche.
 
+### Daten statt Sätze
+
+Die Rollen reden nie in Sätzen miteinander. Jede Übergabe ist ein kleiner,
+typisierter Datensatz, den VOCR prüft, bevor irgendwer danach handelt:
+
+<p align="center"><img src="docs/assets/data-not-prose.svg" alt="Vier Datensätze wandern zwischen den Rollen: Task-Vertrag, Worker-Ergebnis, Review und Ledger-Event - geprüft, Felder entscheiden, nur angehängt" width="820"></p>
+
+- **Vertrag** (`.vocr/VOCR_TASK.json`): Task-ID, Ziel, Scope-Globs,
+  Akzeptanzkriterien, die von dir getippten Checks, Nicht-Ziele,
+  Retry-Feedback.
+- **Worker-Ergebnis** (die Zeile `VOCR_RESULT {...}`): `done`,
+  `needs_info` oder `blocked`, dazu offene Fragen und benötigte Dateien.
+- **Review** (JSON-Schema, von der CLI erzwungen): `accepted`,
+  `needs_changes` oder `blocked`, Findings mit Schwere, Pfad und Zeile, und
+  der exakte Commit, der geprüft wurde.
+- **Ledger** (`.vocr/ledger.jsonl`): ein Ereignis pro Zeile, wird nur
+  angehängt. Der aktuelle Stand ist ein Nachspielen davon, ein Absturz
+  verliert also nichts.
+
+Warum das Tokens *und* Fehler spart: Keine Begrüßungen oder Wiederholungen,
+die bezahlt werden müssen; eine falsche Form wird abgelehnt statt halb
+verstanden; Entscheidungen lesen Felder, nie Sätze (Promote braucht
+`decision = accepted` **und** geprüfter Commit = Branch-Spitze); der feste
+Worker-Prompt bleibt byte-identisch für den Cache. Freitext gibt es nur in
+kurzen Feldern wie `summary`; Menschen bekommen eine Markdown-Kopie
+(`VOCR_TASK.md`).
+
+### Wissen kompilieren: schlauer, nicht größer
+
+VOCR lernt aus jeder übernommenen Aufgabe, aber es verdichtet das Gelernte,
+statt es zu horten - wie ein guter Entwickler, der ein kurzes Notizbuch führt
+statt jeden Chat aufzuheben:
+
+<p align="center"><img src="docs/assets/knowledge-compile.svg" alt="Gemessen: 13 Protokolle mit 26 KB zu 5,7 KB Projektwissen mit festen Obergrenzen verdichtet; jeder Aufruf liest höchstens 3 Notizen" width="820"></p>
+
+- Jeder Modellaufruf hinterlässt ein kompaktes Protokoll (gelesene und
+  geänderte Dateien, Zugriffe außerhalb des Slice, Findings, Runden, Tokens)
+  in `.vocr/sessions/`.
+- Überschreitet der Ordner `session_cap_mb`, kompiliert VOCR ihn: Die
+  Dateien, die eine Aufgabe wirklich brauchte, werden zu **Dateihinweisen**,
+  die künftige Slices schärfen, und ein günstiger Modellaufruf gleicht die
+  neuen Lehren mit dem bisherigen Wissen ab - ergänzen, verfeinern oder
+  streichen, Neueres gewinnt. Danach werden die Protokolle gelöscht.
+- Gemessen am Benchmark-Repo: 13 Protokolle (26 KB) → 5 Dateihinweise,
+  1 neue Notiz, 2 verfeinerte Notizen; 10 Protokolle gelöscht; Projektwissen
+  5,7 KB.
+- **Es bläht nicht auf, was eine Rolle liest:** Jeder Aufruf bekommt
+  höchstens 3 Notizen (≈ 600 Tokens), passend zu seiner Aufgabe ausgewählt -
+  egal, wie viel gespeichert ist.
+- **Es bläht die Platte nicht auf:** Gleiche Lehre = gleiche ID (keine
+  Dubletten); Notizen über Dateien, die es nicht mehr gibt, fliegen raus;
+  feste Obergrenzen von 150 Notizen und 300 Dateihinweisen drängen die
+  ältesten hinaus; das Ledger wird ab 5 MB verdichtet, `run.log` rotiert bei
+  1 MB.
+- Nur übernommene Aufgaben lehren; abgebrochene oder veraltete Protokolle
+  werden ungelesen gelöscht. Wissen ist untrusted Kontext: Es lenkt Slices
+  und Briefings, überstimmt aber nie einen Vertrag oder ein Gate.
+
 ### Alle Token-Sparer
 
 **Weniger lesen**

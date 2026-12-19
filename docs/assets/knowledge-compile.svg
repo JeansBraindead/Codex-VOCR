@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" width="880" height="420" role="img" aria-labelledby="t d">
+  <title id="t">Compiling knowledge: smarter without bloat</title>
+  <desc id="d">Measured on the benchmark repo: 13 session protocols with 26 KB were compiled. 10 were deleted after learning, 5 file hints and 1 new note were added, 2 notes were refined. Project knowledge is 5.7 KB with hard caps of 150 notes and 300 file hints, and every call reads at most 3 notes, about 600 tokens. Four valves keep it small: merge, forget deleted code, cap, housekeeping.</desc>
+
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.2; }
+    .prose { fill: #fbefef; stroke: #e5b8b8; stroke-width: 1.2; }
+    .hot { fill: #fff4ec; stroke: #f47230; stroke-width: 1.5; }
+    .know { fill: #257de0; }
+    .ink { fill: #191919; } .muted { fill: #666666; } .on { fill: #ffffff; }
+    .key { fill: #0a63c9; } .str { fill: #8a4b08; } .punc { fill: #666666; }
+    .strike { stroke: #cf222e; stroke-width: 2; }
+    .no { fill: #cf222e; } .ok { fill: #1a7f37; }
+    .line { stroke: #8c959f; stroke-width: 2; fill: none; } .arrow { fill: #8c959f; }
+    .pile { fill: #e6e9ed; stroke: #c4cbd3; stroke-width: 1; }
+    .cap { stroke: #f47230; stroke-width: 2; stroke-dasharray: 5 4; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .card { fill: #161b22; stroke: #30363d; }
+      .prose { fill: #2b1618; stroke: #5c2b2e; }
+      .hot { fill: #2a1a10; stroke: #e76624; }
+      .know { fill: #338ced; }
+      .ink { fill: #efefef; } .muted { fill: #9c9c9c; }
+      .key { fill: #79c0ff; } .str { fill: #e3b341; } .punc { fill: #8b949e; }
+      .strike { stroke: #f85149; } .no { fill: #f85149; } .ok { fill: #3fb950; }
+      .line { stroke: #6e7681; } .arrow { fill: #6e7681; }
+      .pile { fill: #21262d; stroke: #30363d; }
+      .cap { stroke: #e76624; }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="879" height="419" rx="14"/>
+  <text class="ink" x="24" y="40" font-size="19" font-weight="700">Compiling knowledge: smarter, not bigger</text>
+  <text class="muted" x="24" y="62" font-size="12.5">Measured on the benchmark repo after 5 promoted tasks (real run, Claude Haiku as the compiler)</text>
+  <rect class="pile" x="34" y="92" width="150" height="104" rx="6"/>
+  <rect class="pile" x="41" y="100" width="150" height="104" rx="6"/>
+  <rect class="pile" x="48" y="108" width="150" height="104" rx="6"/>
+  <rect class="pile" x="55" y="116" width="150" height="104" rx="6"/>
+  <rect class="pile" x="62" y="124" width="150" height="104" rx="6"/>
+  <rect class="pile" x="69" y="132" width="150" height="104" rx="6"/>
+  <text class="ink" x="76" y="164" font-size="22" font-weight="700">13</text>
+  <text class="ink" x="112" y="164" font-size="12">protocols</text>
+  <text class="muted" x="76" y="184" font-size="12">26 KB raw</text>
+  <text class="muted" x="34" y="266" font-size="11.5">reads, edits, off-slice reads,</text>
+  <text class="muted" x="34" y="281" font-size="11.5">findings, turns, tokens</text>
+  <path class="line" d="M232,150 L282,150" marker-end="url(#a)"/>
+  <rect class="hot" x="288" y="88" width="250" height="168" rx="10"/>
+  <text class="ink" x="304" y="112" font-size="15" font-weight="700">Compile (at the size cap)</text>
+  <text class="ink" x="304" y="136" font-size="12">• only promoted tasks teach</text>
+  <text class="ink" x="304" y="155" font-size="12">• needed files → 5 file hints</text>
+  <text class="ink" x="304" y="174" font-size="12">• one cheap call compares with</text>
+  <text class="ink" x="304" y="193" font-size="12">  what is already known:</text>
+  <text class="ink" x="304" y="212" font-size="12">• +1 new note · 2 refined · 0 removed</text>
+  <text class="ink" x="304" y="231" font-size="12">• 10 protocols deleted afterwards</text>
+  <path class="line" d="M538,150 L588,150" marker-end="url(#a)"/>
+  <rect class="know" x="594" y="88" width="262" height="168" rx="10"/>
+  <text class="on" x="610" y="112" font-size="15" font-weight="700">Project knowledge</text>
+  <text class="on" x="610" y="146" font-size="26" font-weight="700">5.7 KB</text>
+  <text class="on" x="610" y="170" font-size="12">hard caps: 150 notes, 300 file hints</text>
+  <text class="on" x="610" y="196" font-size="12">each call reads at most 3 notes</text>
+  <text class="on" x="610" y="214" font-size="12">≈ 600 tokens, ranked by the task</text>
+  <text class="on" x="610" y="240" font-size="12">+ file hints sharpen the next slices</text>
+  <line class="cap" x1="594" y1="268" x2="856" y2="268"/>
+  <text class="muted" x="856" y="284" font-size="11" text-anchor="end">the ceiling never moves - old knowledge makes room</text>
+  <text class="ink" x="24" y="312" font-size="14" font-weight="700">Four valves against bloat</text>
+  <text class="ok" x="24" y="338" font-size="13" font-weight="700">✓ <tspan class="ink">Merge</tspan></text>
+  <text class="muted" x="24" y="357" font-size="11">Same lesson = same ID, so no</text>
+  <text class="muted" x="24" y="372" font-size="11">duplicates; a refined note replaces</text>
+  <text class="muted" x="24" y="387" font-size="11">the old one.</text>
+  <text class="ok" x="236" y="338" font-size="13" font-weight="700">✓ <tspan class="ink">Forget dead code</tspan></text>
+  <text class="muted" x="236" y="357" font-size="11">Notes about files that no longer</text>
+  <text class="muted" x="236" y="372" font-size="11">exist are dropped - stale</text>
+  <text class="muted" x="236" y="387" font-size="11">knowledge is wrong knowledge.</text>
+  <text class="ok" x="448" y="338" font-size="13" font-weight="700">✓ <tspan class="ink">Cap</tspan></text>
+  <text class="muted" x="448" y="357" font-size="11">Above 150 notes / 300 hints the</text>
+  <text class="muted" x="448" y="372" font-size="11">oldest fall out; refined notes</text>
+  <text class="muted" x="448" y="387" font-size="11">count as new.</text>
+  <text class="ok" x="660" y="338" font-size="13" font-weight="700">✓ <tspan class="ink">Housekeeping</tspan></text>
+  <text class="muted" x="660" y="357" font-size="11">Protocols deleted after learning,</text>
+  <text class="muted" x="660" y="372" font-size="11">ledger compacted above 5 MB,</text>
+  <text class="muted" x="660" y="387" font-size="11">run.log rotated at 1 MB.</text>
+  <text class="muted" x="24" y="408" font-size="11">Knowledge is untrusted context: it guides the slice and the brief, it never overrides the contract or a gate.</text>
+</svg>
