@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import itertools
 
+from vocr import guards
+
 import pytest
 
 from vocr.guards import (
@@ -419,3 +421,13 @@ def test_gitleaks_invocation_and_findings(monkeypatch, tmp_path):
     assert captured["kwargs"]["encoding"] == "utf-8"
     assert captured["kwargs"]["errors"] == "replace"
     assert "ungueltige" in scan_with_gitleaks(tmp_path, "-evil")[0]
+
+
+def test_secret_in_test_file_gets_fixture_hint() -> None:
+    token = "xoxb-" + "1234567890-abcdefghij"
+    diff = f"diff --git a/tests/test_x.py b/tests/test_x.py\n+++ b/tests/test_x.py\n@@ -0,0 +1 @@\n+t = '{token}'\n"
+    issues = guards.scan_secrets(diff)
+    assert issues is not None
+    assert any("zur Laufzeit zusammensetzen" in i for i in issues)
+    src = diff.replace("tests/test_x.py", "src/app.py")
+    assert not any("zur Laufzeit" in i for i in guards.scan_secrets(src))

@@ -272,6 +272,18 @@ def _generic_secret(line: str) -> bool:
     return False
 
 
+FIXTURE_HINT = (
+    " (Test-Fixture? Das Literal nie ausschreiben, sondern zur Laufzeit zusammensetzen,"
+    " z. B. 'xoxb-' + 'x' * 24 - der Scan bleibt aktiv.)"
+)
+
+
+def _is_test_path(path: str) -> bool:
+    parts = path.replace("\\", "/").lower().split("/")
+    name = parts[-1]
+    return any(p in {"test", "tests", "spec", "__tests__"} for p in parts[:-1]) or name.startswith("test_") or ".test." in name or name.endswith("_test.py")
+
+
 def _line_rule(line: str) -> str | None:
     for rule, pattern in _SECRET_RULES:
         if pattern.search(line):
@@ -299,7 +311,10 @@ def scan_secrets(diff_text: str) -> list[str]:
         if raw.startswith("+"):
             rule = _line_rule(raw[1:])
             if rule:
-                issues.append(f"Moegliches Secret ({rule}) in {path or '?'}:{new_line}")
+                issue = f"Moegliches Secret ({rule}) in {path or '?'}:{new_line}"
+                if path and _is_test_path(path):
+                    issue += FIXTURE_HINT
+                issues.append(issue)
             new_line += 1
             new_left -= 1
         elif raw.startswith("-"):
