@@ -54,7 +54,7 @@ DIFF_CAP = 60_000
 REVIEW_TIMEOUT = 1200
 RESOLVE_TIMEOUT = 300
 MAX_QUESTION_RESOLVE_ROUNDS = 1
-WARMUP_STAGGER = 2.0  # first worker warms the prompt cache, siblings start shortly after
+WARMUP_STAGGER = 8.0  # first worker's request reaches the API first, siblings hit its prompt cache
 _WORKER_RESULT_RE = re.compile(r"VOCR_RESULT\s*:?\s*", re.IGNORECASE)
 
 
@@ -153,9 +153,12 @@ def scope_policy_for(task: Task) -> dict:
     }
 
 
-def write_handoff(ctx: Ctx, task: Task, contract: TaskContract) -> tuple[dict, str]:
+def write_handoff(ctx: Ctx, task: Task, contract: TaskContract, focus: list[str] | None = None) -> tuple[dict, str]:
     """Contract, scope policy and untrusted context are physically separate files.
-    Returns (scope_policy, graph_slice) for optional inline prompting."""
+    Returns (scope_policy, graph_slice) for optional inline prompting.
+
+    focus (retry): only the files named in findings / already changed. Reviewed
+    work is settled, so the worker gets just enough context to fix the rest."""
     assert task.worktree
     handoff = Path(task.worktree) / ".vocr"
     handoff.mkdir(parents=True, exist_ok=True)
@@ -165,6 +168,13 @@ def write_handoff(ctx: Ctx, task: Task, contract: TaskContract) -> tuple[dict, s
     (handoff / "scope.json").write_text(json.dumps(scope, indent=2), encoding="utf-8")
     query = task.context_query or context.infer_query(task.title)
     memory_brief, boosts = "", None
+    if focus:
+        focus_query = context.infer_query(" ".join(focus))
+        files = min(4, ctx.settings.context_files)
+        pack = context.build_context_pack(ctx.paths, focus_query, files=files, span_tokens=min(450, ctx.settings.context_span_tokens))
+        (handoff / "CONTEXT_PACK.txt").write_text(pack, encoding="utf-8")
+        graph_slice = context.build_graph_slice(ctx.paths, focus_query, scope=focus, files=files, span_tokens=min(300, ctx.settings.context_span_tokens))
+        return scope, graph_slice
     if ctx.settings.project_memory:
         memory = ProjectMemory(ctx.paths.memory)
         memory_brief = memory.brief(query)
@@ -263,14 +273,37 @@ def parallel_hint(ctx: Ctx, tasks: list[Task]) -> str:
         if all(not guards.claims_overlap(task.scope, other.scope, files) for other in disjoint):
             disjoint.append(task)
     later = len(ready) - len(disjoint)
+    measured = measured_speedup(ctx)
     suffix = f" {later} weitere ueberlappen im Scope und laufen danach." if later else ""
     if len(disjoint) == 1:
         return f"{len(ready)} Tasks bereit, Scopes ueberlappen: laufen nacheinander.{suffix}"
     workers = worker_count(ctx, len(disjoint))
+    gain = f"gemessen ~{measured[0]:.1f}x schneller ({measured[1]} Wellen)" if measured else "Heuristik, noch keine Messung"
     return (
         f"{len(disjoint)} Tasks konfliktfrei, laufen mit {workers} Worker(n) parallel "
-        f"(je Worker eigener Kontext => mehr Token gesamt).{suffix}"
+        f"({gain}; je Worker eigener Kontext => mehr Token gesamt).{suffix}"
     )
+
+
+def measured_speedup(ctx: Ctx) -> tuple[float, int] | None:
+    """Median of (sum of worker seconds of a wave / its wall time) over past
+    parallel waves; None until there are 3 measurements."""
+    seconds_by_task: dict[str, float] = {}
+    for event in ctx.ledger.usage_events():
+        if event.get("role") == "worker" and event.get("task_id"):
+            seconds_by_task[event["task_id"]] = seconds_by_task.get(event["task_id"], 0.0) + float(event.get("seconds") or 0)
+    ratios = []
+    for event in ctx.ledger.events():
+        if event.type != "wave_executed" or int(event.payload.get("workers") or 1) < 2:
+            continue
+        wall = float(event.payload.get("wall_seconds") or 0)
+        busy = sum(seconds_by_task.get(t, 0.0) for t in event.payload.get("tasks") or [])
+        if wall > 0 and busy > 0:
+            ratios.append(busy / wall)
+    if len(ratios) < 3:
+        return None
+    ratios.sort()
+    return max(1.0, ratios[len(ratios) // 2]), len(ratios)
 
 
 # --------------------------------------------------------------------------- dispatch
@@ -296,7 +329,17 @@ def dispatch(ctx: Ctx, task: Task) -> Task:
 # --------------------------------------------------------------------------- review
 
 
-def review(ctx: Ctx, task: Task, attempt: int, worker: BackendResult | None) -> Review:
+
+
+def review(
+    ctx: Ctx,
+    task: Task,
+    attempt: int,
+    worker: BackendResult | None,
+    *,
+    report: WorkerReport | None = None,
+    previous: Review | None = None,
+) -> Review:
     assert task.worktree and task.base_ref
     worktree = Path(task.worktree)
     gate: list[str] = []
@@ -332,13 +375,46 @@ def review(ctx: Ctx, task: Task, attempt: int, worker: BackendResult | None) -> 
         )
 
     backend = reviewer_backend(ctx.settings)
-    truncated = len(full_diff) > DIFF_CAP
     contract = contract_for(ctx, task, baseline=[], feedback=[])
-    prompt = review_prompt(contract.model_dump_json(indent=1), checks_text(checks), full_diff[:DIFF_CAP], truncated)
-    try:
-        answer = run_structured(
+    report_text = ""
+    if report is not None:
+        report_text = json.dumps(report.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
+    gates = f"bestanden (Scope ok, keine Secrets, {len(changed)} Datei(en), {len(checks)} Check(s) gruen)"
+
+    def ask(diff_text: str, prev_findings: list[str] | None, full_stat: str) -> ReviewAnswer:
+        prompt = review_prompt(
+            contract.model_dump_json(),
+            checks_text(checks),
+            diff_text[:DIFF_CAP],
+            len(diff_text) > DIFF_CAP,
+            gates=gates,
+            worker_report=report_text,
+            previous_findings=prev_findings,
+            full_stat=full_stat,
+        )
+        return run_structured(
             backend, prompt, ReviewAnswer, cwd=worktree, timeout=REVIEW_TIMEOUT, on_result=ctx.record("review", task.id)
         )
+
+    # Re-review is incremental: reviewed work is settled, the reviewer sees its
+    # open findings plus the delta since its last verdict. An incremental
+    # "accepted" is confirmed by one final full review before it counts.
+    delta = ""
+    if previous is not None and previous.reviewed_ref and previous.reviewed_ref != reviewed_ref:
+        try:
+            delta = gitops.diff(worktree, previous.reviewed_ref)
+        except VocrError:
+            delta = ""
+    final_full = False
+    try:
+        if delta and previous is not None:
+            answer = ask(delta, feedback_from(previous), gitops.diff(worktree, task.base_ref, stat=True))
+            if answer.decision == Decision.accepted:
+                ctx.echo(f"[{task.id}] Findings behoben, abschliessendes Voll-Review ...", color="cyan")
+                answer = ask(full_diff, None, "")
+                final_full = True
+        else:
+            answer = ask(full_diff, None, "")
     except VocrError as exc:
         # A failing reviewer never means "accepted".
         return Review(
@@ -355,7 +431,7 @@ def review(ctx: Ctx, task: Task, attempt: int, worker: BackendResult | None) -> 
         task_id=task.id,
         attempt=attempt,
         decision=answer.decision,
-        summary=answer.summary,
+        summary=answer.summary + (" (abschliessendes Voll-Review)" if final_full else ""),
         findings=answer.findings,
         checks=checks,
         changed_files=changed,
@@ -363,6 +439,73 @@ def review(ctx: Ctx, task: Task, attempt: int, worker: BackendResult | None) -> 
         reviewer=backend.name,
         memory_notes=answer.memory_notes,
     )
+
+
+_ENV_ERROR_RE = re.compile(
+    r"command not found|not recognized as an internal or external command|is not recognized as the name of a cmdlet"
+    r"|No such file or directory|nicht gefunden|wurde nicht gefunden|ModuleNotFoundError|No module named",
+    re.IGNORECASE,
+)
+
+
+def environment_failure(review_result: Review, baseline: list[CheckResult]) -> str | None:
+    """A check the worker cannot fix: red before the worker started with the same
+    output, or the command/tool itself is missing. Retrying only burns tokens."""
+    failed = [c for c in review_result.checks if c.status != "passed"]
+    if not failed or review_result.findings:
+        return None
+    other_gates = [g for g in review_result.gate_issues if not g.startswith("Check ")]
+    if other_gates:
+        return None
+    before = {b.command: distill(b.output, 400) for b in baseline if b.status != "passed"}
+    for check in failed:
+        # Unchanged red baseline only counts after a second attempt: a task may be meant to fix that check.
+        same_as_baseline = review_result.attempt >= 2 and before.get(check.command) == distill(check.output, 400)
+        if not (same_as_baseline or _ENV_ERROR_RE.search(check.output or "")):
+            return None
+    return ", ".join(f"`{c.command}`" for c in failed)
+
+
+_BASELINE_LOCK = threading.Lock()
+
+
+def cached_baseline(ctx: Ctx, task: Task, worktree: Path) -> list[CheckResult]:
+    """Checks on the untouched base, measured once per (base commit, command).
+    Tasks of one wave share a base, so a test suite runs once, not N times."""
+    assert task.base_ref
+    with _BASELINE_LOCK:
+        known: dict[str, CheckResult] = {}
+        for event in ctx.ledger.events():
+            if event.type == "baseline_recorded" and event.payload.get("base_ref") == task.base_ref:
+                result = CheckResult.model_validate(event.payload["result"])
+                known[result.command] = result
+        missing = [c for c in task.checks if c not in known]
+        if missing:
+            if gitops.head(worktree) != task.base_ref:
+                return [known[c] for c in task.checks if c in known]  # worktree already has work on it
+            for result in run_checks(missing, worktree, ctx.settings.check_timeout):
+                result = result.model_copy(update={"output": distill(result.output, 800)})
+                ctx.ledger.append("baseline_recorded", {"base_ref": task.base_ref, "result": result.model_dump(mode="json")})
+                known[result.command] = result
+            gitops.reset_clean(worktree)
+        return [known[c] for c in task.checks if c in known]
+
+
+def last_ai_review(ctx: Ctx, task_id: str) -> Review | None:
+    """The reviewer's latest verdict on this task (any run), if it still stands open."""
+    ai = [r for r in ctx.ledger.reviews(task_id) if r.reviewer]
+    if ai and ai[-1].decision == Decision.needs_changes and ai[-1].reviewed_ref:
+        return ai[-1]
+    return None
+
+
+def retry_focus(ctx: Ctx, task: Task) -> list[str]:
+    """Files a retry needs: named in findings, else what the worker already changed."""
+    last = ctx.ledger.last_review(task.id)
+    if last is None:
+        return []
+    named = [f.path for f in last.findings if f.path]
+    return sorted(set(named or last.changed_files))[:8]
 
 
 def feedback_from(review_result: Review) -> list[str]:
@@ -389,11 +532,10 @@ def run_task(ctx: Ctx, task: Task) -> Task:
     last = ctx.ledger.last_review(task.id)
     feedback = feedback_from(last) if last and last.decision != Decision.accepted else []
     baseline: list[CheckResult] = []
-    if ctx.settings.baseline_checks and task.checks and task.attempts == 0:
-        baseline = run_checks(task.checks, worktree, ctx.settings.check_timeout)
-        gitops.reset_clean(worktree)
+    if ctx.settings.baseline_checks and task.checks:
+        baseline = cached_baseline(ctx, task, worktree)
         failing = [b.command for b in baseline if b.status != "passed"]
-        if failing:
+        if failing and task.attempts == 0:
             ctx.echo(f"{tag} Baseline: bereits rot vor Start: {', '.join(failing)}", color="yellow")
 
     backend = worker_backend(ctx.settings)
@@ -406,9 +548,11 @@ def run_task(ctx: Ctx, task: Task) -> Task:
         if backends.STOP.is_set():
             raise VocrError("Lauf abgebrochen.")
         attempt = task.attempts + 1
+        if attempt_index == 1 and ctx.settings.cost_mode == "sparsam":
+            backend = worker_backend(ctx.settings, escalate=True)  # cheap try failed: orchestrator steps up once
         task = ctx.ledger.update_task(task.id, attempts=attempt)
         contract = contract_for(ctx, task, baseline=baseline, feedback=feedback)
-        scope_policy, graph_slice = write_handoff(ctx, task, contract)
+        scope_policy, graph_slice = write_handoff(ctx, task, contract, focus=retry_focus(ctx, task) if feedback else None)
         prompt = worker_prompt(contract, scope_policy, graph_slice, mode=ctx.settings.prompt_mode)
         ctx.echo(f"{tag} Versuch {attempt}: {backend.name} arbeitet ...", color="cyan")
         worker = _run_worker_with_heartbeat(ctx, backend, task, worktree, prompt)
@@ -492,9 +636,18 @@ def run_task(ctx: Ctx, task: Task) -> Task:
             break
 
         ctx.echo(f"{tag} Pruefe Gates und Review ...", color="cyan")
-        result_review = review(ctx, task, attempt, worker)
+        result_review = review(ctx, task, attempt, worker, report=report, previous=last_ai_review(ctx, task.id))
         if report is not None and report.questions and result_review.decision != Decision.accepted:
             result_review = result_review.model_copy(update={"questions": report.questions})
+        env_problem = environment_failure(result_review, baseline) if result_review.decision == Decision.needs_changes else None
+        if env_problem:
+            result_review = result_review.model_copy(
+                update={
+                    "decision": Decision.blocked,
+                    "summary": f"Umgebungsproblem, kein Code-Problem: {env_problem} scheitert unabhaengig vom Worker "
+                    "(Befehl fehlt oder war schon vor dem Start rot). Umgebung pruefen, dann `vocr run --retry`.",
+                }
+            )
         ctx.ledger.append("review_recorded", result_review)
         if result_review.decision in {Decision.accepted, Decision.blocked}:
             break
@@ -589,6 +742,7 @@ def run_many(ctx: Ctx, tasks: list[Task], workers: int | None = None) -> list[Ta
             if count == 1:
                 return [_safe_run(ctx, task) for task in tasks]
             results: list[Task] = []
+            wave_started = time.monotonic()
             with concurrent.futures.ThreadPoolExecutor(max_workers=count) as pool:
                 futures = []
                 for index, task in enumerate(tasks):
@@ -601,6 +755,10 @@ def run_many(ctx: Ctx, tasks: list[Task], workers: int | None = None) -> list[Ta
                 except BaseException:
                     backends.STOP.set()  # siblings stop their CLIs and start no new calls
                     raise
+            ctx.ledger.append(
+                "wave_executed",
+                {"workers": count, "tasks": [t.id for t in tasks], "wall_seconds": round(time.monotonic() - wave_started, 1)},
+            )
             return results
         finally:
             ctx.echo = original_echo
@@ -666,7 +824,12 @@ def promote_check(ctx: Ctx, task: Task) -> Review:
 
 
 def promote(ctx: Ctx, task: Task, *, allow_slow_checks: bool = True) -> str:
-    require_idle(ctx, "Promote")
+    # Holding the run lock excludes a concurrent run and a second promote.
+    with RunLock(ctx):
+        return _promote_locked(ctx, ctx.ledger.task(task.id), allow_slow_checks=allow_slow_checks)
+
+
+def _promote_locked(ctx: Ctx, task: Task, *, allow_slow_checks: bool) -> str:
     last = promote_check(ctx, task)
     root = ctx.paths.root
     assert task.branch and task.worktree
@@ -700,6 +863,13 @@ def promote(ctx: Ctx, task: Task, *, allow_slow_checks: bool = True) -> str:
         ProjectMemory(ctx.paths.memory).add(task.id, last.memory_notes, last.changed_files, title=task.title)
     gitops.remove_worktree(root, Path(task.worktree), task.branch, delete_branch=True, worktrees_root=ctx.paths.worktrees)
     return sha
+
+
+def shown_status(task: Task, run_active: bool) -> str:
+    """'running' without a live run means the run died: say so instead of lying."""
+    if task.status == TaskStatus.running and not run_active:
+        return "abgebrochen"
+    return task.status.value
 
 
 def require_idle(ctx: Ctx, action: str) -> None:

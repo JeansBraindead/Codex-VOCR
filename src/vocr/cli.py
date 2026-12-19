@@ -116,7 +116,9 @@ def _doctor(ctx: Ctx) -> None:
         else:
             echo(f"  [{'!' if role else '-'}] {name} nicht gefunden{role}", "yellow" if role else None)
             ok = ok and not role
-    echo(f"  Reviewer: {reviewer_backend(ctx.settings).name} | Sandbox: {ctx.settings.sandbox}")
+    echo(f"  Reviewer: {reviewer_backend(ctx.settings).name} | Sandbox: {ctx.settings.sandbox} | Kostenstufe: {ctx.settings.cost_mode}")
+    for line in _role_lines(ctx.settings):
+        echo(line)
     gitleaks = shutil.which("gitleaks")
     echo(f"  [{'ok' if gitleaks else '-'}] gitleaks {'gefunden: ' + gitleaks if gitleaks else 'nicht gefunden (optional)'}", "green" if gitleaks else None)
     if ctx.settings.provider == "codex":
@@ -145,6 +147,45 @@ def config_cmd(
         if name not in data:
             raise VocrError(f"Unbekannter Schluessel '{name}'.")
         echo(f"{name:20} {data[name]}")
+
+
+COST_LABELS = {
+    "sparsam": "sparsam: guenstiger Planer, mittlerer Worker/Reviewer, bei Retry eine Stufe hoeher",
+    "default": "default: Standard der CLIs (Codex/Claude entscheiden selbst)",
+    "max": "max: staerkstes Modell und hoechster Denkaufwand ueberall (was kost die Welt)",
+}
+
+
+def _role_lines(settings) -> list[str]:
+    from vocr.backends import planner_backend, reviewer_backend, worker_backend
+
+    lines = []
+    for role, backend in (("Planer", planner_backend(settings)), ("Worker", worker_backend(settings)), ("Reviewer", reviewer_backend(settings))):
+        model = getattr(backend, "model_override", None) or "Standard"
+        effort = getattr(backend, "effort_override", None) or "Standard"
+        lines.append(f"  {role:9} {backend.name:7} Modell: {model:10} Denkaufwand: {effort}")
+    return lines
+
+
+@app.command()
+def cost(mode: Optional[str] = typer.Argument(None, help="sparsam | default | max")) -> None:
+    """Kostenstufe: der Orchestrator waehlt Modell + Denkaufwand pro Rolle.
+
+    Eigene Vorgaben (`vocr config worker_model ...`, `..._effort`) haben Vorrang.
+    """
+    ctx = Ctx.load()
+    if mode is not None:
+        aliases = {"spar": "sparsam", "sparsam": "sparsam", "default": "default", "standard": "default", "max": "max", "maximum": "max"}
+        if mode.lower() not in aliases:
+            raise VocrError("Stufe: sparsam, default oder max.")
+        save_setting(ctx.paths, "cost_mode", aliases[mode.lower()])
+        ctx = Ctx.load()
+    echo(f"Kostenstufe: {COST_LABELS[ctx.settings.cost_mode]}", "cyan")
+    for line in _role_lines(ctx.settings):
+        echo(line)
+    overrides = [k for k in ("planner_model", "worker_model", "reviewer_model", "planner_effort", "worker_effort", "reviewer_effort", "codex_model", "claude_model") if getattr(ctx.settings, k)]
+    if overrides:
+        echo(f"  Eigene Vorgaben aktiv: {', '.join(overrides)}", "yellow")
 
 
 # --------------------------------------------------------------------------- vision
@@ -217,6 +258,9 @@ def _vision_flow(ctx: Ctx, transcript: str, known: Intake | None, *, yes: bool, 
     # Inferred values always need a human yes, even with --yes / approve_all.
     if not confirm(ctx, "Stimmt diese Vision?", yes=yes and not derived):
         ctx.ledger.append("clarification_closed", {"reason": "user rejected vision"})
+        if not interactive() and not ctx.settings.approve_all:
+            echo("Nicht bestaetigt (keine interaktive Shell). Bestaetigen mit --yes, abgeleitete Felder vorher selbst angeben.", "yellow")
+            raise typer.Exit(code=2)
         echo("Verworfen. Starte neu mit `vocr vision`.", "yellow")
         return
     ctx.ledger.append("vision_created", vision)
@@ -236,8 +280,10 @@ def _vision_flow(ctx: Ctx, transcript: str, known: Intake | None, *, yes: bool, 
         if not confirm(ctx, "Diese Befehle ausfuehren lassen?", yes=False, default=False):
             visionary.drop_checks(plan, plan.unconfirmed_checks)
             echo("Nicht bestaetigte Checks entfernt.", "yellow")
-    for task in plan.tasks:
-        ctx.ledger.add_task(task)
+    stored = visionary.commit_plan(ctx, plan.tasks)
+    waits = [f"{t.id} wartet auf {', '.join(d for d in t.depends_on if d not in {x.id for x in stored})}" for t in stored if any(d not in {x.id for x in stored} for d in t.depends_on)]
+    for line in waits:
+        echo(f"  {line} (ueberlappender offener Task, erst promoten)", "yellow")
 
     if not vision.intake.run_allowed():
         echo("Ausfuehrungsgrenze: nur planen. Starte die Worker spaeter mit `vocr run`.", "yellow")
@@ -361,7 +407,10 @@ def status() -> None:
         echo('Noch keine Tasks. Starte mit: vocr vision "..."')
         return
     ui.banner(compact=True)
-    ui.task_table([(t.id, t.status.value, t.title) for t in tasks])
+    run_active = runner.active_run_pid(ctx) is not None
+    ui.task_table([(t.id, runner.shown_status(t, run_active), t.title) for t in tasks])
+    if any(runner.shown_status(t, run_active) == "abgebrochen" for t in tasks):
+        echo("  Abgebrochene Laeufe setzt `vocr run` fort.", "yellow")
     by_id = {t.id: t for t in tasks}
     for task in tasks:
         dead = [d for d in task.depends_on if d in by_id and by_id[d].status == TaskStatus.aborted]

@@ -47,6 +47,7 @@ class FakeBackend:
     name = "codex"
     write_plan: list = []
     review_decisions: list[str] = []
+    review_prompts: list[str] = []
     calls: list[str] = []
     plan_json: dict | None = None
 
@@ -68,6 +69,7 @@ class FakeBackend:
             return BackendResult(backend="codex", exit_code=0, text=json.dumps({"intake": empty, "questions": []}), usage=usage)
         if "VOCR-Organizer" in prompt and FakeBackend.plan_json is not None:
             return BackendResult(backend="codex", exit_code=0, text=json.dumps(FakeBackend.plan_json), usage=usage)
+        FakeBackend.review_prompts.append(prompt)
         decision = FakeBackend.review_decisions.pop(0) if FakeBackend.review_decisions else "accepted"
         body = {
             "decision": decision,
@@ -218,6 +220,24 @@ def test_ai_needs_changes_then_accept(repo: Path) -> None:
     ctx = Ctx.load()
     assert [r.decision.value for r in ctx.ledger.reviews("T1")] == ["needs_changes", "accepted"]
     assert ctx.ledger.task("T1").attempts == 2
+
+
+def test_rereview_is_incremental_then_final_full_review(repo: Path) -> None:
+    def fix_feature(cwd: Path) -> int:
+        (cwd / "src" / "feature.py").write_text("def feature():\n    return 43  # fixed\n", encoding="utf-8")
+        return 0
+
+    FakeBackend.review_prompts = []
+    FakeBackend.write_plan = [write_feature, fix_feature]
+    FakeBackend.review_decisions = ["needs_changes", "accepted", "accepted"]
+    assert invoke("vision", structured(), "--yes").exit_code == 0
+    first, incremental, final = FakeBackend.review_prompts
+    assert "RE-REVIEW" not in first
+    assert "RE-REVIEW" in incremental and "fix it" in incremental and "-    return 42" in incremental.split("Diff:")[-1]  # delta vs last reviewed state
+    assert "RE-REVIEW" not in final and "+    return 43" in final and "-    return 42" not in final
+    ctx = Ctx.load()
+    last = ctx.ledger.last_review("T1")
+    assert last.decision.value == "accepted" and "Voll-Review" in last.summary
 
 
 def test_worker_crash_is_blocked_without_retry(repo: Path) -> None:
@@ -387,3 +407,23 @@ def test_mcp_init_and_auto_ready(tmp_path: Path) -> None:
     ok = call("vocr_init", create_git=True, initial_commit=True)
     assert not ok.get("isError"), ok
     assert json.loads(call("vocr_status")["content"][0]["text"])["tasks"] == []
+
+
+def test_new_vision_waits_for_overlapping_open_task(repo: Path) -> None:
+    assert invoke("vision", structured().replace("bis review", "nur planen"), "--yes").exit_code == 0
+    assert invoke("vision", structured().replace("bis review", "nur planen"), "--yes").exit_code == 0
+    ctx = Ctx.load()
+    first, second = ctx.ledger.tasks()
+    assert first.id != second.id
+    assert first.id in second.depends_on  # same scope: starts after the first is promoted
+
+
+def test_commit_plan_renumbers_taken_ids(repo: Path) -> None:
+    from vocr import visionary
+    from vocr.models import Task
+
+    ctx = Ctx.load()
+    ctx.ledger.add_task(Task(id="T1", vision_id="V", title="a", scope=["docs/**"]))
+    stored = visionary.commit_plan(ctx, [Task(id="T1", vision_id="V", title="b", scope=["src/**"]), Task(id="T2", vision_id="V", title="c", scope=["tests/**"], depends_on=["T1"])])
+    assert [t.id for t in stored] == ["T3", "T2"]
+    assert stored[1].depends_on == ["T3"]

@@ -55,6 +55,7 @@ class Backend(Protocol):
         mode: Mode,
         timeout: int,
         on_line: LineCallback | None = None,
+        schema: dict | None = None,
     ) -> BackendResult: ...
 
 
@@ -259,8 +260,21 @@ def run_process(
     return exit_code, "\n".join(lines), timed_out.is_set(), time.monotonic() - started
 
 
-def estimate_usage(prompt: str, output: str) -> Usage:
-    return Usage(input_tokens=len(prompt) // 4, output_tokens=len(output) // 4, estimated=True)
+HANDOFF_FILES = ("VOCR_TASK.json", "CONTEXT_PACK.txt", "scope.json")
+CLI_OVERHEAD_TOKENS = 7_000  # measured floor of an isolated agent-CLI request (system prompt + tools)
+
+
+def estimate_usage(prompt: str, output: str, cwd: Path | None = None) -> Usage:
+    """Fallback when the CLI reports no usage: prompt + handoff files the worker
+    reads + the CLI's own fixed overhead. Marked as estimated."""
+    chars = len(prompt)
+    if cwd is not None:
+        for name in HANDOFF_FILES:
+            try:
+                chars += (cwd / ".vocr" / name).stat().st_size
+            except OSError:
+                pass
+    return Usage(input_tokens=chars // 4 + CLI_OVERHEAD_TOKENS, output_tokens=len(output) // 4, estimated=True)
 
 
 # --------------------------------------------------------------------------- codex
@@ -381,12 +395,20 @@ class CodexBackend:
         command.append("-")  # prompt from stdin
         return command
 
-    def run(self, prompt: str, *, cwd: Path, mode: Mode, timeout: int, on_line: LineCallback | None = None) -> BackendResult:
+    supports_schema = True
+
+    def run(
+        self, prompt: str, *, cwd: Path, mode: Mode, timeout: int, on_line: LineCallback | None = None, schema: dict | None = None
+    ) -> BackendResult:
         if not self.available():
             raise VocrError("Codex CLI nicht gefunden. Installiere sie mit `npm i -g @openai/codex` und logge dich mit `codex login` ein.")
         with tempfile.TemporaryDirectory(prefix="vocr-codex-") as tmp:
             last_message = Path(tmp) / "last_message.txt"
             command = self.build_command(cwd, mode, last_message)
+            if schema is not None and "--output-schema" in _codex_help(self.executable or ""):
+                schema_file = Path(tmp) / "schema.json"
+                schema_file.write_text(json.dumps(strict_schema(schema)), encoding="utf-8")
+                command[-1:-1] = ["--output-schema", str(schema_file)]  # before the trailing "-"
             exit_code, log, timed_out, seconds = run_process(
                 command, cwd=cwd, stdin_text=prompt, timeout=timeout, on_line=on_line
             )
@@ -400,7 +422,7 @@ class CodexBackend:
             exit_code=exit_code,
             text=text,
             log=log,
-            usage=usage or estimate_usage(prompt, log),
+            usage=usage or estimate_usage(prompt, log, cwd),
             duration_seconds=seconds,
             timed_out=timed_out,
         )
@@ -458,11 +480,18 @@ class ClaudeBackend:
             command += ["--effort", self.effort_override]
         return command
 
-    def run(self, prompt: str, *, cwd: Path, mode: Mode, timeout: int, on_line: LineCallback | None = None) -> BackendResult:
+    supports_schema = True
+
+    def run(
+        self, prompt: str, *, cwd: Path, mode: Mode, timeout: int, on_line: LineCallback | None = None, schema: dict | None = None
+    ) -> BackendResult:
         if not self.available():
             raise VocrError("Claude Code CLI nicht gefunden. Installiere sie mit `npm i -g @anthropic-ai/claude-code`.")
+        command = self.build_command(mode)
+        if schema is not None and "--json-schema" in _claude_help(self.executable):
+            command += ["--json-schema", json.dumps(strict_schema(schema), separators=(",", ":"))]
         exit_code, log, timed_out, seconds = run_process(
-            self.build_command(mode), cwd=cwd, stdin_text=prompt, timeout=timeout, on_line=on_line
+            command, cwd=cwd, stdin_text=prompt, timeout=timeout, on_line=on_line
         )
         text, usage, is_error = parse_claude_output(log)
         if is_error and exit_code == 0:
@@ -472,7 +501,7 @@ class ClaudeBackend:
             exit_code=exit_code,
             text=text,
             log=log,
-            usage=usage or estimate_usage(prompt, log),
+            usage=usage or estimate_usage(prompt, log, cwd),
             duration_seconds=seconds,
             timed_out=timed_out,
         )
@@ -516,7 +545,9 @@ def parse_claude_output(raw: str) -> tuple[str, Usage | None, bool]:
         output_tokens=int(usage_data.get("output_tokens") or 0),
         cost_usd=data.get("total_cost_usd"),
     )
-    return str(data.get("result") or ""), usage, bool(data.get("is_error"))
+    structured = data.get("structured_output")
+    text = json.dumps(structured, ensure_ascii=False) if isinstance(structured, dict) else str(data.get("result") or "")
+    return text, usage, bool(data.get("is_error"))
 
 
 # --------------------------------------------------------------------------- selection
@@ -531,6 +562,54 @@ def get_backend(name: str, settings: Settings) -> Backend:
         raise VocrError(f"Unbekanntes Backend '{name}'.") from exc
 
 
+Role = Literal["planner", "worker", "reviewer"]
+
+# cost_mode -> role -> backend -> (model, effort). "" = leave the CLI default.
+# The reviewer is a safety gate and never drops below medium effort.
+_TIERS: dict[str, dict[str, dict[str, tuple[str, str]]]] = {
+    "sparsam": {
+        "planner": {"claude": ("haiku", "low"), "codex": ("", "low")},
+        "worker": {"claude": ("sonnet", "medium"), "codex": ("", "medium")},
+        "reviewer": {"claude": ("sonnet", "medium"), "codex": ("", "medium")},
+    },
+    "default": {},
+    "max": {
+        "planner": {"claude": ("@best", "high"), "codex": ("", "high")},
+        "worker": {"claude": ("@best", "max"), "codex": ("", "xhigh")},
+        "reviewer": {"claude": ("@best", "max"), "codex": ("", "xhigh")},
+    },
+}
+_ESCALATE = {"sparsam": "default", "default": "max", "max": "max"}
+_CLAUDE_HELP: dict[str, str] = {}
+
+
+def _claude_help(executable: str | None) -> str:
+    if not executable:
+        return ""
+    if executable not in _CLAUDE_HELP:
+        try:
+            out = subprocess.run([executable, "--help"], capture_output=True, text=True, errors="replace", timeout=30, check=False)
+            _CLAUDE_HELP[executable] = out.stdout + out.stderr
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+    return _CLAUDE_HELP[executable]
+
+
+def tier_choice(settings: Settings, role: Role, backend_name: str, *, escalate: bool = False, executable: str | None = None) -> tuple[str, str]:
+    """(model, effort) the orchestrator picks for a role; explicit settings win."""
+    mode = _ESCALATE[settings.cost_mode] if escalate else settings.cost_mode
+    model, effort = _TIERS.get(mode, {}).get(role, {}).get(backend_name, ("", ""))
+    if model == "@best":
+        help_text = _claude_help(executable)
+        model = "fable" if "fable" in help_text else "opus"
+    if effort in {"xhigh", "max"} and backend_name == "claude" and effort not in _claude_help(executable):
+        effort = "high"  # older Claude Code without the level
+    explicit_model = getattr(settings, f"{role}_model", "")
+    explicit_effort = getattr(settings, f"{role}_effort", "")
+    backend_model = settings.codex_model if backend_name == "codex" else settings.claude_model
+    return (explicit_model or backend_model or model, explicit_effort or effort)
+
+
 def _apply_role(backend: Backend, *, model: str = "", effort: str = "") -> Backend:
     if model.strip() and hasattr(backend, "model_override"):
         backend.model_override = model.strip()  # type: ignore[attr-defined]
@@ -539,17 +618,19 @@ def _apply_role(backend: Backend, *, model: str = "", effort: str = "") -> Backe
     return backend
 
 
-def worker_backend(settings: Settings) -> Backend:
-    return get_backend(settings.provider, settings)
+def _for_role(backend: Backend, settings: Settings, role: Role, escalate: bool = False) -> Backend:
+    model, effort = tier_choice(settings, role, backend.name, escalate=escalate, executable=getattr(backend, "executable", None))
+    return _apply_role(backend, model=model, effort=effort)
+
+
+def worker_backend(settings: Settings, *, escalate: bool = False) -> Backend:
+    """escalate=True (retry after needs_changes): one cost tier up."""
+    return _for_role(get_backend(settings.provider, settings), settings, "worker", escalate)
 
 
 def planner_backend(settings: Settings) -> Backend:
-    """Planner / question-resolver backend (defaults to worker provider/model)."""
-    return _apply_role(
-        get_backend(settings.provider, settings),
-        model=settings.planner_model,
-        effort=settings.planner_effort,
-    )
+    """Planner / question-resolver backend (worker provider, planner tier)."""
+    return _for_role(get_backend(settings.provider, settings), settings, "planner")
 
 
 def reviewer_backend(settings: Settings) -> Backend:
@@ -561,7 +642,7 @@ def reviewer_backend(settings: Settings) -> Backend:
         other = "claude" if settings.provider == "codex" else "codex"
         candidate = get_backend(other, settings) if other in BACKENDS else None
         backend = candidate if candidate is not None and candidate.available() else worker_backend(settings)
-    return _apply_role(backend, model=settings.reviewer_model, effort=settings.reviewer_effort)
+    return _for_role(backend, settings, "reviewer")
 
 
 # --------------------------------------------------------------------------- structured output
@@ -579,6 +660,26 @@ def extract_json_object(text: str) -> str:
     return text
 
 
+def strict_schema(schema: dict) -> dict:
+    """Pydantic JSON schema -> strict structured-output schema: every object
+    closed (additionalProperties false) with all properties required; no
+    defaults/titles. Values the model may omit are nullable or have defaults
+    on the Pydantic side, which still validates the answer."""
+
+    def walk(node: object) -> object:
+        if isinstance(node, dict):
+            out = {k: walk(v) for k, v in node.items() if k not in {"default", "title"}}
+            if out.get("type") == "object" and isinstance(out.get("properties"), dict):
+                out["additionalProperties"] = False
+                out["required"] = list(out["properties"])
+            return out
+        if isinstance(node, list):
+            return [walk(item) for item in node]
+        return node
+
+    return walk(schema)  # type: ignore[return-value]
+
+
 def run_structured(
     backend: Backend,
     prompt: str,
@@ -592,8 +693,20 @@ def run_structured(
     One corrective retry; then a VocrError (never a guessed result)."""
     attempt_prompt = prompt
     last_error = ""
+    # The CLI enforces the schema where it can (codex --output-schema, claude
+    # --json-schema); Pydantic stays the gate. A CLI that rejects the schema
+    # gets the same call once more without it.
+    schema = model.model_json_schema() if getattr(backend, "supports_schema", False) else None
     for attempt in range(2):
-        result = backend.run(attempt_prompt, cwd=cwd, mode="read", timeout=timeout)
+        if schema is not None:
+            result = backend.run(attempt_prompt, cwd=cwd, mode="read", timeout=timeout, schema=schema)
+            if not result.ok and not result.timed_out and not STOP.is_set():
+                if on_result:
+                    on_result(result)
+                schema = None
+                result = backend.run(attempt_prompt, cwd=cwd, mode="read", timeout=timeout)
+        else:
+            result = backend.run(attempt_prompt, cwd=cwd, mode="read", timeout=timeout)
         if on_result:
             on_result(result)
         if not result.ok:

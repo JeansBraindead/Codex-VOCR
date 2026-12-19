@@ -12,13 +12,14 @@ Process rules:
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 
 from vocr import context, guards
 from vocr.backends import planner_backend, run_structured, worker_backend
 from vocr.config import VocrError
 from vocr.ctx import Ctx
-from vocr.models import INTAKE_TOPICS, Intake, Question, Task, Vision
+from vocr.models import INTAKE_TOPICS, Intake, Question, Task, TaskStatus, Vision
 from vocr.prompts import IntakeAnswer, PlanAnswer, PlannedTask, intake_prompt, plan_prompt
 
 PLANNER_TIMEOUT = 900
@@ -301,3 +302,40 @@ def default_task(vision: Vision) -> PlannedTask:
         acceptance=split_items(intake.acceptance),
         checks=user_checks(intake),
     )
+
+
+_COMMIT_LOCK = threading.Lock()
+_CLOSED = {TaskStatus.promoted, TaskStatus.aborted}
+
+
+def commit_plan(ctx: Ctx, tasks: list[Task]) -> list[Task]:
+    """Store planned tasks safely next to earlier visions.
+
+    - IDs taken meanwhile (a second vision planned in parallel) are renumbered,
+      dependencies follow.
+    - A task overlapping an open task of an earlier vision waits for it to be
+      promoted, so it starts from the merged base instead of conflicting later.
+    """
+    with _COMMIT_LOCK:
+        existing = ctx.ledger.tasks()
+        used = {t.id for t in existing}
+        planned_numbers = [int(t.id[1:]) for t in tasks if t.id[1:].isdigit()]
+        next_number = max([ctx.ledger.next_task_number(), *[n + 1 for n in planned_numbers]])
+        rename: dict[str, str] = {}
+        for task in tasks:
+            if task.id in used:
+                rename[task.id] = f"T{next_number}"
+                next_number += 1
+            used.add(rename.get(task.id, task.id))
+        open_tasks = [t for t in existing if t.status not in _CLOSED]
+        files = context.tracked_files(ctx.paths)
+        stored: list[Task] = []
+        for task in tasks:
+            deps = [rename.get(d, d) for d in task.depends_on]
+            for other in open_tasks:
+                if other.id not in deps and guards.claims_overlap(task.scope, other.scope, files):
+                    deps.append(other.id)
+            task = task.model_copy(update={"id": rename.get(task.id, task.id), "depends_on": deps})
+            ctx.ledger.add_task(task)
+            stored.append(task)
+        return stored

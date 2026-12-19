@@ -193,3 +193,42 @@ def test_mcp_negotiates_version_and_annotates_tools():
     assert tools["vocr_promote"]["annotations"]["destructiveHint"] is True
     bad = mcp_server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope"}})
     assert bad["error"]["code"] == -32602
+
+
+def test_environment_failure_blocks_instead_of_retrying():
+    from vocr.models import CheckResult, Decision, Review
+    from vocr.runner import environment_failure
+
+    missing = CheckResult(command="pytest", status="failed", output="'pytest' is not recognized as an internal or external command")
+    review = Review(task_id="T1", attempt=1, decision=Decision.needs_changes, summary="", gate_issues=["Check failed: `pytest`"], checks=[missing])
+    assert environment_failure(review, []) == "`pytest`"
+    red = CheckResult(command="pytest", status="failed", output="1 failed: test_x")
+    first = Review(task_id="T1", attempt=1, decision=Decision.needs_changes, summary="", gate_issues=["Check failed: `pytest`"], checks=[red])
+    assert environment_failure(first, [red]) is None  # the task may be meant to fix it
+    assert environment_failure(first.model_copy(update={"attempt": 2}), [red]) == "`pytest`"
+
+
+def test_cost_tiers_and_explicit_overrides(monkeypatch):
+    from vocr import backends
+    from vocr.config import Settings
+
+    monkeypatch.setattr(backends, "_claude_help", lambda exe: "--effort (low, medium, high, xhigh, max) fable")
+    assert backends.tier_choice(Settings(), "worker", "claude") == ("", "")
+    assert backends.tier_choice(Settings(cost_mode="sparsam"), "planner", "claude") == ("haiku", "low")
+    assert backends.tier_choice(Settings(cost_mode="sparsam"), "reviewer", "codex") == ("", "medium")
+    assert backends.tier_choice(Settings(cost_mode="sparsam"), "worker", "claude", escalate=True) == ("", "")
+    assert backends.tier_choice(Settings(cost_mode="max"), "worker", "claude") == ("fable", "max")
+    explicit = Settings(cost_mode="max", worker_model="sonnet", worker_effort="low")
+    assert backends.tier_choice(explicit, "worker", "claude") == ("sonnet", "low")
+    monkeypatch.setattr(backends, "_claude_help", lambda exe: "")
+    assert backends.tier_choice(Settings(cost_mode="max"), "worker", "claude") == ("opus", "high")
+
+
+def test_strict_schema_closes_objects():
+    from vocr.backends import strict_schema
+    from vocr.prompts import ReviewAnswer
+
+    schema = strict_schema(ReviewAnswer.model_json_schema())
+    finding = schema["$defs"]["Finding"]
+    assert finding["additionalProperties"] is False and set(finding["required"]) == set(finding["properties"])
+    assert "default" not in str(schema)
