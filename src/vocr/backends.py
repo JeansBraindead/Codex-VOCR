@@ -416,8 +416,19 @@ class CodexBackend:
             # Disable MCP servers selectively (no --ignore-user-config) to avoid
             # loading VOCR's own MCP server and keep user auth/config intact.
             command += ["-c", "mcp_servers={}"]
+            # Spawned roles are sealed off from the user's Codex: no memories in
+            # or out, no web, no approval prompts (exec would reject them; the
+            # sandbox still applies).
+            command += [
+                "-c", "memories.use_memories=false",
+                "-c", "memories.generate_memories=false",
+                "-c", 'web_search="disabled"',
+                "-c", 'approval_policy="never"',
+            ]
             if self.effort_override:
                 command += ["-c", f"model_reasoning_effort={self.effort_override}"]
+        if "--ephemeral" in help_text:
+            command.append("--ephemeral")  # no session files in ~/.codex, nothing in the app's history
         if "--color" in help_text:
             command += ["--color", "never"]
         if "--json" in help_text:
@@ -486,7 +497,8 @@ class ClaudeBackend:
             self.executable,
             "-p",
             "--output-format",
-            "json",
+            "stream-json",  # events incl. tool calls (files read); final "result" line as before
+            "--verbose",
             # Isolate from user/project MCP servers (prevents VOCR MCP recursion
             # and avoids sending unused MCP schemas on every turn).
             "--strict-mcp-config",

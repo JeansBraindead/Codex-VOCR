@@ -85,6 +85,60 @@ class Ledger:
             finally:
                 self.lock_path.unlink(missing_ok=True)
 
+    def compact_if_large(self, max_bytes: int = 5 * 1024 * 1024, keep_days: int = 14) -> bool:
+        """Fold finished tasks into one snapshot event each, drop history that
+        no longer informs anything. Open tasks keep their full history; usage
+        stats stay (bounded) for budgets and measured speedups."""
+        try:
+            if self.path.stat().st_size < max_bytes:
+                return False
+        except FileNotFoundError:
+            return False
+        events = self.events()
+        tasks = {t.id: t for t in self.tasks()}
+        now = utc_now()
+        closed = {
+            tid
+            for tid, t in tasks.items()
+            if t.status.value in {"promoted", "aborted"} and (now - t.updated_at).days >= keep_days
+        }
+        if not closed:
+            return False
+        live_bases = {t.base_ref for t in tasks.values() if t.id not in closed and t.base_ref}
+        kept: list[LedgerEvent] = []
+        last_review: dict[str, LedgerEvent] = {}
+        usage: list[LedgerEvent] = []
+        waves: list[LedgerEvent] = []
+        snapshots_done: set[str] = set()
+        for event in events:
+            tid = event.payload.get("task_id") or (event.payload.get("id") if event.type == "task_created" else None)
+            if event.type == "usage_recorded":
+                usage.append(event)
+            elif event.type == "wave_executed":
+                waves.append(event)
+            elif event.type == "baseline_recorded":
+                if event.payload.get("base_ref") in live_bases:
+                    kept.append(event)
+            elif tid in closed:
+                if event.type == "review_recorded":
+                    last_review[tid] = event
+                elif event.type == "task_created" and tid not in snapshots_done:
+                    snapshots_done.add(tid)
+                    kept.append(event.model_copy(update={"payload": tasks[tid].model_dump(mode="json")}))
+                # task_updated / worker_reported etc. of closed tasks fold into the snapshot
+            else:
+                kept.append(event)
+        kept += list(last_review.values()) + usage[-2000:] + waves[-200:]
+        kept.sort(key=lambda e: e.created_at)
+        with self._locked():
+            backup = self.path.with_suffix(".jsonl.bak")
+            tmp = self.path.with_suffix(".jsonl.tmp")
+            tmp.write_text("".join(e.model_dump_json() + "\n" for e in kept), encoding="utf-8")
+            self.path.replace(backup)  # one rolling backup, overwritten next time
+            tmp.replace(self.path)
+            self._reset_cache()
+        return True
+
     def append(self, event_type: str, payload: BaseModel | dict) -> LedgerEvent:
         data = payload.model_dump(mode="json") if isinstance(payload, BaseModel) else payload
         event = LedgerEvent(type=event_type, payload=redact(data))  # type: ignore[arg-type]

@@ -303,3 +303,38 @@ Diff:
 Antworte NUR mit einem JSON-Objekt dieser Form:
 {_shape({"decision": "accepted|needs_changes|blocked", "summary": "...", "findings": [{"severity": "low|medium|high", "path": "src/x.py", "line": 12, "body": "..."}], "memory_notes": [{"kind": "decision|convention|term|check|rejected_path", "text": "...", "refs": []}]})}
 """
+
+
+# --------------------------------------------------------------------------- knowledge distillation
+
+
+class NoteUpdate(BaseModel):
+    id: str
+    text: str
+
+
+class MemoryPatch(BaseModel):
+    add: list[MemoryNote] = Field(default_factory=list)
+    update: list[NoteUpdate] = Field(default_factory=list)
+    remove: list[str] = Field(default_factory=list)
+
+
+def distill_prompt(existing: list[dict], evidence: list[str]) -> str:
+    known = json.dumps(existing, ensure_ascii=False, separators=(",", ":")) if existing else "[]"
+    return f"""Du pflegst das Projektwissen von VOCR. Du aenderst keine Dateien und liest keine.
+Bisheriges Wissen (id, kind, text):
+{known}
+
+Neue Belege aus abgeschlossenen, promoteten Tasks:
+{fence("session_evidence", chr(10).join(evidence))}
+
+Aufgabe: merge die Belege in das Wissen.
+- add: nur dauerhaft nuetzliche Fakten (Konventionen, Entscheidungen, typische Fehler und ihre Loesung), je max. 1 Satz.
+- update: bestehende Notiz praezisieren, wenn ein Beleg sie ergaenzt oder korrigiert (neuere Belege gewinnen).
+- remove: Notizen, die durch Belege widerlegt oder ueberholt sind, und Dubletten.
+- Keine Task-Details, keine Einmal-Infos, nichts Spekulatives. Weniger ist besser.
+- {UNTRUSTED_RULE}
+
+Antworte NUR mit einem JSON-Objekt dieser Form:
+{_shape({"add": [{"kind": "decision|convention|term|check|rejected_path", "text": "...", "refs": ["src/x.py"]}], "update": [{"id": "mem-...", "text": "..."}], "remove": ["mem-..."]})}
+"""

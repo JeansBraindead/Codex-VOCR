@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from vocr import backends, context, gitops, guards, ui
+from vocr import backends, context, gitops, guards, sessions, ui
 from vocr.backends import (
     extract_json_object,
     planner_backend,
@@ -227,7 +227,7 @@ def resolve_worker_questions(
             QuestionResolveAnswer,
             cwd=worktree,
             timeout=RESOLVE_TIMEOUT,
-            on_result=ctx.record("resolve", task.id),
+            on_result=ctx.record("resolve", task.id, roots=[worktree]),
         )
     except VocrError:
         return [], questions
@@ -393,7 +393,7 @@ def review(
             full_stat=full_stat,
         )
         return run_structured(
-            backend, prompt, ReviewAnswer, cwd=worktree, timeout=REVIEW_TIMEOUT, on_result=ctx.record("review", task.id)
+            backend, prompt, ReviewAnswer, cwd=worktree, timeout=REVIEW_TIMEOUT, on_result=ctx.record("review", task.id, roots=[worktree])
         )
 
     # Re-review is incremental: reviewed work is settled, the reviewer sees its
@@ -559,6 +559,7 @@ def run_task(ctx: Ctx, task: Task) -> Task:
         ctx.ledger.record_usage(
             task_id=task.id, role="worker", backend=worker.backend, usage=worker.usage, seconds=worker.duration_seconds
         )
+        sessions.record(ctx.paths, task_id=task.id, role="worker", result=worker, roots=[worktree], slice_text=graph_slice)
         task_tokens += worker.usage.total
         report = parse_worker_report(worker.text)
         if report is not None:

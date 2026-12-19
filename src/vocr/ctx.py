@@ -29,8 +29,12 @@ class Ctx:
         paths = Paths(find_repo_root(start))
         return cls(paths=paths, settings=load_settings(paths), ledger=Ledger(paths.ledger))
 
-    def record(self, role: str, task_id: str | None = None) -> Callable[[BackendResult], None]:
-        """Callback that books token usage of one backend call into the ledger."""
+    def record(
+        self, role: str, task_id: str | None = None, *, roots: list[Path] | None = None
+    ) -> Callable[[BackendResult], None]:
+        """Callback that books token usage of one backend call into the ledger
+        and keeps its compact protocol in VOCR's own session store."""
+        from vocr import sessions
 
         def _record(result: BackendResult) -> None:
             self.ledger.record_usage(
@@ -40,5 +44,7 @@ class Ctx:
                 usage=result.usage,
                 seconds=result.duration_seconds,
             )
+            if role != "distill":
+                sessions.record(self.paths, task_id=task_id, role=role, result=result, roots=roots or [self.paths.root])
 
         return _record

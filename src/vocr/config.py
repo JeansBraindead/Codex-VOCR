@@ -47,6 +47,7 @@ class Settings(BaseModel):
     worker_effort: str = ""
     reviewer_effort: str = ""
     token_budget_factor: float = Field(default=4.0, ge=0)  # stop retries above factor x median worker tokens; 0 = off
+    session_cap_mb: float = Field(default=20.0, gt=0)  # distill + delete .vocr/sessions above this size
     load_project_docs: bool = True  # let workers read the repo's AGENTS.md/CLAUDE.md conventions
     codex_model: str = ""
     claude_model: str = ""
