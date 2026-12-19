@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -280,6 +281,38 @@ def estimate_usage(prompt: str, output: str, cwd: Path | None = None) -> Usage:
 # --------------------------------------------------------------------------- codex
 
 
+_BUNDLED: list[str | None] = []
+
+
+def bundled_codex() -> str | None:
+    """The codex binary shipped inside the Codex desktop app, when no CLI is on
+    PATH. Resolved per process: app updates move it to a new versioned folder."""
+    if _BUNDLED:
+        return _BUNDLED[0]
+    found: str | None = None
+    try:
+        if os.name == "nt":
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation"],
+                capture_output=True, text=True, errors="replace", timeout=20, check=False,
+            ).stdout.strip().splitlines()
+            for location in out:
+                candidate = Path(location.strip()) / "app" / "resources" / "codex.exe"
+                if location.strip() and candidate.is_file():
+                    found = str(candidate)
+                    break
+        elif sys.platform == "darwin":
+            for app in (Path("/Applications/Codex.app"), Path.home() / "Applications" / "Codex.app"):
+                candidate = app / "Contents" / "Resources" / "codex"
+                if candidate.is_file():
+                    found = str(candidate)
+                    break
+    except (OSError, subprocess.TimeoutExpired):
+        found = None
+    _BUNDLED.append(found)
+    return found
+
+
 _HELP_CACHE: dict[str, str] = {}
 _ASSUMED_HELP = "--color --json --output-last-message"  # all present in current `codex exec`
 
@@ -361,7 +394,9 @@ class CodexBackend:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.executable = shutil.which(settings.codex_command or "codex")
+        self.executable = shutil.which(settings.codex_command or "codex") or (
+            None if settings.codex_command else bundled_codex()
+        )
         self.model_override: str | None = None
         self.effort_override: str | None = None
 
