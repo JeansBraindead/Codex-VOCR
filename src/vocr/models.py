@@ -194,6 +194,7 @@ class WorkerReport(BaseModel):
     status: WorkerStatus = WorkerStatus.done
     summary: str = ""
     questions: list[str] = Field(default_factory=list)
+    context_requests: list[str] = Field(default_factory=list)  # paths / symbols the worker needs in full
     notes: list[str] = Field(default_factory=list)
 
 

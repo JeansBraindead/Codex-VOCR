@@ -1,35 +1,36 @@
-# VOCR-Plugin (Codex App / CLI, Claude Code)
+# VOCR plugin (Codex app / CLI, Claude Code)
 
-Dieses Plugin bringt den VOCR-Skill und den VOCR-MCP-Server (`vocr serve-mcp`)
-in die Codex App, die Codex CLI und Claude Code.
+This plugin brings the VOCR skill and the VOCR MCP server (`vocr serve-mcp`)
+to the Codex app, the Codex CLI and Claude Code.
 
-**Voraussetzung:** Die `vocr`-CLI muss installiert und im `PATH` sein. Das
-erledigt der One-Shot-Installer (siehe Haupt-README).
+**Requirement:** the `vocr` CLI must be installed and on the `PATH`. The
+one-shot installer takes care of that (see the main README).
 
-## Empfohlen: Installer + `vocr hosts install`
+## Recommended: installer + `vocr hosts install`
 
-Der robusteste Weg ist der Installer. Er ruft am Ende `vocr hosts install` auf,
-das den MCP-Server mit dem **absoluten** Pfad der `vocr`-Datei bei Codex,
-Claude Code und Claude Desktop eintraegt und den Skill kopiert. Das funktioniert
-auch, wenn die Host-App einen anderen `PATH` sieht als deine Shell.
+The most robust way is the installer. At the end it runs `vocr hosts install`,
+which registers the MCP server with the **absolute** path of the `vocr`
+executable in Codex, Claude Code and Claude Desktop and copies the skill. This
+also works when the host app sees a different `PATH` than your shell.
 
 ```sh
-vocr hosts install          # user-weit
-vocr hosts install --project .   # nur fuer dieses Projekt
+vocr hosts install               # user-wide
+vocr hosts install --project .   # only for this project
 vocr hosts status
 ```
 
-## Alternative: als Plugin installieren
+## Alternative: install as a plugin
 
-Dieses Repo ist gleichzeitig ein Plugin-Marketplace:
+This repo is also a plugin marketplace:
 
-- Codex: `.agents/plugins/marketplace.json` (Plugin-Quelle `./plugin/vocr`).
-  Repo als Marketplace hinzufuegen und das Plugin "VOCR" installieren.
+- Codex: `.agents/plugins/marketplace.json` (plugin source `./plugin/vocr`).
+  Add the repo as a marketplace and install the "VOCR" plugin.
 - Claude Code:
   ```
   /plugin marketplace add JeansBraindead/Codex-VOCR
   /plugin install vocr@vocr
   ```
 
-Das Plugin startet `vocr serve-mcp` ueber den `PATH`. Findet die Host-App
-`vocr` nicht, nimm den Weg oben (`vocr hosts install`).
+The plugin starts `vocr serve-mcp` via the `PATH`. If the host app cannot find
+`vocr`, use the route above (`vocr hosts install`). Use either the plugin or
+`vocr hosts install`, not both, or the app will show two VOCR servers.

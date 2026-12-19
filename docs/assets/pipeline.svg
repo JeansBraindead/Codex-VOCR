@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 310" width="880" height="310" role="img" aria-labelledby="t d">
+  <title id="t">VOCR pipeline</title>
+  <desc id="d">Vision, Organize, Code and Review run in order. Between Code and Review five hard gates check every change: worker exit and non-empty diff, scope, secrets, checks, then the AI review. Failed gates or findings loop back to Code as a bounded, incremental retry. Promote is a local merge of exactly the reviewed commit and needs human confirmation.</desc>
+  <style>
+    .surface { fill: none; }
+    .box { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .role { fill: #257de0; }
+    .gate { fill: #fff4ec; stroke: #f47230; stroke-width: 1.5; }
+    .gate-ink { fill: #b4480f; }
+    .ink { fill: #191919; }
+    .muted { fill: #666666; }
+    .line { stroke: #8c959f; stroke-width: 2; fill: none; }
+    .loop { stroke: #f47230; stroke-width: 2; fill: none; stroke-dasharray: 6 5; }
+    .arrow { fill: #8c959f; }
+    .arrow-o { fill: #f47230; }
+    .promote { fill: #257de0; }
+    .on-blue { fill: #ffffff; }
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .box { fill: #161b22; stroke: #30363d; }
+      .role { fill: #338ced; }
+      .gate { fill: #2a1a10; stroke: #e76624; }
+      .gate-ink { fill: #f0a070; }
+      .ink { fill: #efefef; }
+      .muted { fill: #9c9c9c; }
+      .line { stroke: #6e7681; }
+      .arrow { fill: #6e7681; }
+      .loop { stroke: #e76624; }
+      .arrow-o { fill: #e76624; }
+      .promote { fill: #338ced; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow-o" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <rect class="bg" x="0.5" y="0.5" width="879" height="309" rx="14"/>
+
+  <!-- phases -->
+  <g>
+    <rect class="box" x="20" y="40" width="150" height="96" rx="10"/>
+    <circle class="role" cx="48" cy="68" r="14"/><text class="on-blue" x="48" y="73" text-anchor="middle" font-size="14" font-weight="700">V</text>
+    <text class="ink" x="70" y="73" font-size="16" font-weight="700">Vision</text>
+    <text class="muted" x="34" y="98" font-size="12">6 topics clarified</text>
+    <text class="muted" x="34" y="116" font-size="12">questions, no guesses</text>
+  </g>
+  <g>
+    <rect class="box" x="210" y="40" width="150" height="96" rx="10"/>
+    <circle class="role" cx="238" cy="68" r="14"/><text class="on-blue" x="238" y="73" text-anchor="middle" font-size="14" font-weight="700">O</text>
+    <text class="ink" x="260" y="73" font-size="16" font-weight="700">Organize</text>
+    <text class="muted" x="224" y="98" font-size="12">small tasks, scopes</text>
+    <text class="muted" x="224" y="116" font-size="12">claim-disjoint waves</text>
+  </g>
+  <g>
+    <rect class="box" x="400" y="40" width="150" height="96" rx="10"/>
+    <circle class="role" cx="428" cy="68" r="14"/><text class="on-blue" x="428" y="73" text-anchor="middle" font-size="14" font-weight="700">C</text>
+    <text class="ink" x="450" y="73" font-size="16" font-weight="700">Code</text>
+    <text class="muted" x="414" y="98" font-size="12">worker per task in</text>
+    <text class="muted" x="414" y="116" font-size="12">its own git worktree</text>
+  </g>
+  <g>
+    <rect class="box" x="590" y="40" width="150" height="96" rx="10"/>
+    <circle class="role" cx="618" cy="68" r="14"/><text class="on-blue" x="618" y="73" text-anchor="middle" font-size="14" font-weight="700">R</text>
+    <text class="ink" x="640" y="73" font-size="16" font-weight="700">Review</text>
+    <text class="muted" x="604" y="98" font-size="12">other provider reviews</text>
+    <text class="muted" x="604" y="116" font-size="12">the exact commit</text>
+  </g>
+  <g>
+    <rect class="promote" x="770" y="52" width="94" height="72" rx="10"/>
+    <text class="on-blue" x="817" y="84" text-anchor="middle" font-size="15" font-weight="700">Promote</text>
+    <text class="on-blue" x="817" y="104" text-anchor="middle" font-size="11">you confirm</text>
+  </g>
+  <path class="line" d="M170,88 L206,88" marker-end="url(#a)"/>
+  <path class="line" d="M360,88 L396,88" marker-end="url(#a)"/>
+  <path class="line" d="M740,88 L766,88" marker-end="url(#a)"/>
+  <path class="line" d="M550,88 L586,88" marker-end="url(#a)"/>
+
+  <!-- gates -->
+  <text class="ink" x="400" y="178" font-size="13" font-weight="700">Hard gates between Code and Review (deterministic, no tokens)</text>
+  <g font-size="12">
+    <rect class="gate" x="400" y="190" width="112" height="44" rx="8"/><text class="gate-ink" x="456" y="209" text-anchor="middle" font-weight="700">1 · Worker</text><text class="gate-ink" x="456" y="225" text-anchor="middle">exit ok, diff</text>
+    <rect class="gate" x="518" y="190" width="84" height="44" rx="8"/><text class="gate-ink" x="560" y="209" text-anchor="middle" font-weight="700">2 · Scope</text><text class="gate-ink" x="560" y="225" text-anchor="middle">+ renames</text>
+    <rect class="gate" x="608" y="190" width="84" height="44" rx="8"/><text class="gate-ink" x="650" y="209" text-anchor="middle" font-weight="700">3 · Secrets</text><text class="gate-ink" x="650" y="225" text-anchor="middle">+ gitleaks</text>
+    <rect class="gate" x="698" y="190" width="84" height="44" rx="8"/><text class="gate-ink" x="740" y="209" text-anchor="middle" font-weight="700">4 · Checks</text><text class="gate-ink" x="740" y="225" text-anchor="middle">yours only</text>
+    <rect class="gate" x="788" y="190" width="76" height="44" rx="8"/><text class="gate-ink" x="826" y="209" text-anchor="middle" font-weight="700">5 · AI</text><text class="gate-ink" x="826" y="225" text-anchor="middle">review</text>
+  </g>
+
+  <!-- retry loop -->
+  <path class="loop" d="M665,40 C665,10 475,10 475,36" marker-end="url(#ao)"/>
+  <text class="gate-ink" x="570" y="22" text-anchor="middle" font-size="11" font-weight="700">retry</text>
+  <text class="muted" x="400" y="272" font-size="12">↺ retry on needs_changes: worker gets only the findings + affected files,</text>
+  <text class="muted" x="400" y="290" font-size="12">reviewer sees only its open findings + the delta, then one final full review</text>
+
+  <!-- left notes -->
+  <text class="ink" x="20" y="178" font-size="13" font-weight="700">Before any worker runs</text>
+  <text class="muted" x="20" y="200" font-size="12">• missing info stays a question</text>
+  <text class="muted" x="20" y="218" font-size="12">• structured requests skip the model</text>
+  <text class="muted" x="20" y="236" font-size="12">• only checks you typed are executed</text>
+  <text class="muted" x="20" y="254" font-size="12">• overlapping tasks wait for promote</text>
+</svg>

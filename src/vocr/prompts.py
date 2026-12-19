@@ -158,12 +158,15 @@ WORKER_PROMPT = """VOCR worker handoff.
 4. If `feedback` in the contract is non-empty, this is a retry: your earlier changes are already in the worktree
    and reviewed - treat them as settled. Fix exactly those issues, read only the files the fix needs, change nothing else.
 5. If `baseline` lists failing checks, make them pass without breaking passing ones.
-6. Do not run git commit, do not touch `.vocr/`, `.git/`, secrets or files outside the scope.
-   VOCR commits and reviews your changes.
+6. Do not run git commit, do not touch `.vocr/`, `.git/`, secrets or files outside the scope. Commits are handled for you.
+   The contract checks are run for you after you finish: if you cannot run them yourself, finish with `done`.
 7. If the task is unclear or impossible inside the scope, change nothing and explain why using `needs_info` or `blocked`.
+   Files whose first line says "VOCR skeleton" show signatures only. Never edit them and never guess their bodies:
+   if you need a full file or symbol you do not have, finish with `needs_info` and list exact paths or symbol
+   names in `context_requests` - they will be provided and you continue.
 8. Keep your work focused and minimal. Finish with a short summary of what you changed.
 9. End your final message with one line:
-VOCR_RESULT {"status": "done|needs_info|blocked", "summary": "...", "questions": [], "notes": []}
+VOCR_RESULT {"status": "done|needs_info|blocked", "summary": "...", "questions": [], "context_requests": [], "notes": []}
 """
 
 
@@ -302,4 +305,39 @@ Diff:
 
 Antworte NUR mit einem JSON-Objekt dieser Form:
 {_shape({"decision": "accepted|needs_changes|blocked", "summary": "...", "findings": [{"severity": "low|medium|high", "path": "src/x.py", "line": 12, "body": "..."}], "memory_notes": [{"kind": "decision|convention|term|check|rejected_path", "text": "...", "refs": []}]})}
+"""
+
+
+# --------------------------------------------------------------------------- knowledge distillation
+
+
+class NoteUpdate(BaseModel):
+    id: str
+    text: str
+
+
+class MemoryPatch(BaseModel):
+    add: list[MemoryNote] = Field(default_factory=list)
+    update: list[NoteUpdate] = Field(default_factory=list)
+    remove: list[str] = Field(default_factory=list)
+
+
+def distill_prompt(existing: list[dict], evidence: list[str]) -> str:
+    known = json.dumps(existing, ensure_ascii=False, separators=(",", ":")) if existing else "[]"
+    return f"""Du pflegst das Projektwissen von VOCR. Du aenderst keine Dateien und liest keine.
+Bisheriges Wissen (id, kind, text):
+{known}
+
+Neue Belege aus abgeschlossenen, promoteten Tasks:
+{fence("session_evidence", chr(10).join(evidence))}
+
+Aufgabe: merge die Belege in das Wissen.
+- add: nur dauerhaft nuetzliche Fakten (Konventionen, Entscheidungen, typische Fehler und ihre Loesung), je max. 1 Satz.
+- update: bestehende Notiz praezisieren, wenn ein Beleg sie ergaenzt oder korrigiert (neuere Belege gewinnen).
+- remove: Notizen, die durch Belege widerlegt oder ueberholt sind, und Dubletten.
+- Keine Task-Details, keine Einmal-Infos, nichts Spekulatives. Weniger ist besser.
+- {UNTRUSTED_RULE}
+
+Antworte NUR mit einem JSON-Objekt dieser Form:
+{_shape({"add": [{"kind": "decision|convention|term|check|rejected_path", "text": "...", "refs": ["src/x.py"]}], "update": [{"id": "mem-...", "text": "..."}], "remove": ["mem-..."]})}
 """

@@ -254,6 +254,11 @@ def tool_run(ctx: Ctx, args: dict) -> dict:
     if args.get("retry"):
         command.append("--retry")
     ctx.paths.home.mkdir(parents=True, exist_ok=True)
+    try:  # rotate: keep the current and one previous log, ~1 MB each
+        if ctx.paths.run_log.stat().st_size > 1024 * 1024:
+            ctx.paths.run_log.replace(ctx.paths.run_log.with_suffix(".log.1"))
+    except OSError:
+        pass
     log = ctx.paths.run_log.open("a", encoding="utf-8")
     log.write(f"\n===== vocr run gestartet {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")
     log.flush()

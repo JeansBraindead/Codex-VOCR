@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "vocr",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "VOCR: Vision / Organize / Code / Review. Klaert Ziele, plant Tasks, laesst Codex/Claude-Worker in Git-Worktrees arbeiten und uebernimmt nur reviewte Aenderungen.",
   "repository": "https://github.com/JeansBraindead/Codex-VOCR",
   "license": "MIT",

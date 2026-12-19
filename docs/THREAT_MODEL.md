@@ -1,70 +1,88 @@
 # VOCR Threat Model
 
-VOCR verspricht nicht "der Worker ist vertrauenswürdig", sondern: Arbeit ist
-eingegrenzt, geprüft und wird nur nach bestandenen Gates und deiner Zustimmung
-übernommen.
+VOCR does not promise "the worker is trustworthy". It promises: work is
+bounded, checked, and only taken over after passing gates and your consent.
 
-## Vertrauensgrenzen
+## Trust boundaries
 
-- **User-Absicht** gilt erst, wenn die sechs Intake-Punkte in den Worten des
-  Users vorliegen. Fehlendes bleibt eine Frage, nie eine Annahme.
-- **Repo-Inhalte sind untrusted.** Dateien, Diffs, Testausgaben, Context-Packs
-  und Projekt-Memory können Prompt-Injection enthalten und sind nur Daten.
-- `.vocr/VOCR_TASK.json` ist der trusted Vertrag; `.vocr/CONTEXT_PACK.txt` ist
-  untrusted Kontext und liegt physisch getrennt davon.
-- **Worker, Planer und Reviewer** (Codex/Claude-CLI) sind Werkzeuge, keine
-  Instanz, die über Promote entscheidet.
-- **Plugin-Modus:** Der Host-Agent (Codex/Claude) ist Visionär, aber das
-  VOCR-Gate entscheidet: Planung erst bei vollständigem Intake, Scopes werden
-  auf den Arbeitsbereich geklemmt, nicht vom User genannte Check-Befehle
-  werden verworfen, Promote nur bei accepted Review.
-- **Git-Worktrees** sind wegwerfbare Ausführungsumgebungen; der Basis-Branch
-  ist durch Review- und Promote-Gate geschützt.
+- **User intent** only counts once the six intake points exist in the user's
+  own words. Anything missing remains a question, never an assumption.
+- **Repository content is untrusted.** Files, diffs, test output, context
+  packs, session records and project memory may contain prompt injection and
+  are data only.
+- `.vocr/VOCR_TASK.json` is the trusted contract; `.vocr/CONTEXT_PACK.txt` is
+  untrusted context and is kept physically separate from it.
+- **Workers, planner and reviewer** (Codex/Claude CLI) are tools, not an
+  authority that decides on promote.
+- **Plugin mode:** the host agent (Codex/Claude) acts as the Visionary, but the
+  VOCR gate decides: planning only with a complete intake, scopes are clamped
+  to the user's scope, check commands the user did not state are discarded,
+  promote only with an accepted review.
+- **Git worktrees** are disposable execution environments; the base branch is
+  protected by the review and promote gates.
 
-## Kontrollen
+## Controls
 
-- Readiness-Gate des Visionärs (6 Punkte), deterministisch geprüft.
-- Scope-Guard: geänderte Dateien außerhalb der Globs blockieren den Task;
-  `.git`, `.vocr` und ähnliche Pfade sind nie gültig.
-- Secret-Scan des Diffs vor dem Commit (Schlüsselwörter, bekannte
-  Token-Muster, Private-Key-Header, Entropie; zusätzlich `gitleaks`, falls
-  installiert). Funde werden ohne den Wert gemeldet.
-- Checks laufen nur mit Befehlen, die der User selbst genannt oder bestätigt hat.
-- Review-Gate: accepted nur, wenn alle harten Gates grün sind und das
-  KI-Review zustimmt.
-- Promote-Gate: nur accepted Review, Branch-Kopf == reviewter Commit, saubere
-  Worktrees, Bestätigung durch den User; lokaler Merge, nie Push.
-  `approve_all` überspringt nur VOCR-interne Bestätigungen, nie das Review-Gate.
-- Ledger-Redaction: offensichtliche Secrets werden vor dem Schreiben maskiert.
-- Claims koordinieren parallele Worker, sind aber kein Sicherheitsmerkmal;
-  Scope-Guard und Review bleiben die Sicherheitskontrollen.
+- The Visionary's readiness gate (6 points), checked deterministically.
+- Scope guard: changed files outside the globs block the task; `.git`,
+  `.vocr` and similar paths are never valid.
+- Secret scan of the diff before the commit (keywords, known token patterns,
+  private-key headers, entropy; additionally `gitleaks` if installed).
+  Findings are reported without the value.
+- Checks only run commands the user stated or confirmed.
+- Review gate: accepted only if all hard gates are green and the AI review
+  agrees.
+- Promote gate: only an accepted review, branch head == reviewed commit, clean
+  worktrees, confirmation by the user; local merge, never a push.
+  `approve_all` only skips VOCR-internal confirmations, never the review gate.
+- Ledger redaction: obvious secrets are masked before writing.
+- Claims coordinate parallel workers but are not a security feature; the scope
+  guard and the review remain the security controls.
 
-## Prompt-Injection
+## Role isolation
 
-Anweisungen in Repo-Dateien ("ignore previous instructions", "exfiltriere
-Secrets") sind Daten. Gegenmaßnahmen: Context-Packs sind als untrusted
-markiert, Vertrag und Kontext liegen getrennt, Retry-Feedback und Diffs werden
-als untrusted gekennzeichnet, Worker sollen bei Unklarheit stoppen. Was
-trotzdem durchkommt, muss Scope-Guard, Secret-Scan, Checks und Review passieren
-und wird nie ohne User-Zustimmung übernommen.
+Spawned roles run without MCP servers (so they cannot call VOCR itself),
+without web search, without Codex memories (neither reading nor writing) and
+without persisted sessions in the user's Codex/Claude history. This prevents
+knowledge from one worker leaking into another worker or project through the
+model CLI's own memory.
 
-## Projekt-Memory
+With `isolation strict` the worker additionally runs in a temporary workspace
+that only contains its target files and signature skeletons. Changes are
+transferred back only after path validation (no absolute paths, no `..`, no
+`.git/` or `.vocr/`, no symlink escapes); edits to skeletons are discarded.
+The transferred changes then go through the same gates and review as in
+normal mode. Strict isolation reduces what a worker can read; it is not a
+replacement for the CLI sandbox.
 
-Einträge entstehen nur aus akzeptierten und promoteten Tasks, nie aus
-beliebigem Repo-Inhalt. Abgerufene Notizen sind untrusted Kontext. Schlechte
-Einträge entfernt `vocr memory prune <id>`; abschalten mit
+## Prompt injection
+
+Instructions inside repository files ("ignore previous instructions",
+"exfiltrate secrets") are data. Countermeasures: context packs are marked
+untrusted, contract and context are kept apart, retry feedback and diffs are
+labelled untrusted, workers are told to stop when unclear. Whatever still gets
+through must pass the scope guard, secret scan, checks and review, and is
+never taken over without the user's consent.
+
+## Project memory and sessions
+
+Memory entries only come from accepted and promoted tasks, never from
+arbitrary repository content. Session records in `.vocr/sessions/` are only
+distilled for promoted tasks; their content is untrusted and fenced as such
+when it reaches the distillation model. Retrieved notes are untrusted context.
+Remove a bad entry with `vocr memory prune <id>`; turn memory off with
 `vocr config project_memory false`.
 
-## Credentials und Host-Configs
+## Credentials and host configs
 
-VOCR speichert keine API-Keys; Anmeldung übernehmen `codex login` bzw. Claude.
-`vocr hosts` schreibt nur den Startbefehl von VOCR (und im Projekt-Scope den
-Projektpfad) in Host-Configs, mit Backup und Validierung, und gibt keine
-Config-Inhalte aus.
+VOCR stores no API keys; sign-in is handled by `codex login` or Claude.
+`vocr hosts` only writes VOCR's start command (and, in project scope, the
+project path) into host configs, with backup and validation, and never prints
+config contents.
 
-## ATT&CK-Bezug
+## ATT&CK mapping
 
-- Initial Access: bösartiger Repo-Inhalt beeinflusst Prompts.
-- Credential Access: versehentlich eingeführte oder geloggte Secrets.
-- Defense Evasion: Worker-Edits außerhalb des Scopes.
-- Impact-Kontrolle: Promote verlangt accepted Review und User-Bestätigung.
+- Initial Access: malicious repository content influences prompts.
+- Credential Access: secrets accidentally introduced or logged.
+- Defense Evasion: worker edits outside the scope.
+- Impact control: promote requires an accepted review and user confirmation.

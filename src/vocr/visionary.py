@@ -30,7 +30,7 @@ SECTION_ALIASES: dict[str, list[str]] = {
     "acceptance": ["akzeptanzkriterien", "akzeptanz", "done", "erfolg", "acceptance"],
     "verification": ["verifikation", "tests", "checks", "pruefung", "prüfung", "verification"],
     "non_goals": ["nicht-ziele", "nichtziele", "non-goals", "out-of-scope"],
-    "bounds": ["ausfuehrung", "ausführung", "ausfuehrungsgrenzen", "bounds"],
+    "bounds": ["ausfuehrung", "ausführung", "ausfuehrungsgrenzen", "ausführungsgrenzen", "ausfuhrungsgrenzen", "bounds"],
     "tasks": ["tasks", "aufgaben", "arbeitspakete"],
 }
 _SECTION_RE = re.compile(

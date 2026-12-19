@@ -18,6 +18,8 @@ from vocr.models import MemoryNote, MemoryNoteKind, utc_now
 
 BRIEF_HEADER = "PROJECT MEMORY (aus akzeptierten Reviews, untrusted context)"
 MAX_FILE_BOOST = 1.5
+MAX_NOTES = 150  # knowledge is distilled, not hoarded
+MAX_FILE_ENTRIES = 300
 
 
 class MemoryEntry(BaseModel):
@@ -71,6 +73,71 @@ class ProjectMemory:
 
     def notes(self) -> list[MemoryEntry]:
         return [entry for entry in self.entries() if entry.type == "note"]
+
+    def _rewrite(self, entries: list[MemoryEntry]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".jsonl.tmp")
+        tmp.write_text("".join(entry.model_dump_json() + "\n" for entry in entries), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def add_context(self, task_id: str, query: str, files: list[str]) -> bool:
+        """Files a promoted task really needed: boosts them for similar queries."""
+        entry_id = f"ctx-{_digest(task_id)}"
+        if not files or any(e.id == entry_id for e in self.entries()):
+            return False
+        entry = MemoryEntry(id=entry_id, type="files", task_id=task_id, text=query[:200], files=sorted(set(files))[:20])
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(entry.model_dump_json() + "\n")
+        return True
+
+    def apply_patch(self, patch) -> dict[str, int]:
+        """Merge distilled lessons: add new notes, rewrite updated ones, drop removed ones."""
+        entries = self.entries()
+        by_id = {e.id: e for e in entries}
+        removed = {i for i in patch.remove if i in by_id and by_id[i].type == "note"}
+        updated = 0
+        for change in patch.update:
+            entry = by_id.get(change.id)
+            if entry is not None and entry.type == "note" and change.id not in removed and change.text.strip():
+                by_id[change.id] = entry.model_copy(update={"text": change.text.strip()[:500], "created_at": utc_now()})
+                updated += 1
+        kept = [by_id[e.id] for e in entries if e.id not in removed]
+        known = {e.id for e in kept}
+        added = 0
+        for note in patch.add:
+            entry_id = f"mem-{_digest(note.kind.value, note.text.casefold())}"
+            if entry_id not in known and note.text.strip():
+                kept.append(MemoryEntry(id=entry_id, task_id="distilled", kind=note.kind, text=note.text.strip()[:500], refs=note.refs))
+                known.add(entry_id)
+                added += 1
+        self._rewrite(kept)
+        return {"added": added, "updated": updated, "removed": len(removed)}
+
+    def drop_stale(self, tracked: set[str]) -> int:
+        """Knowledge about code that no longer exists is wrong knowledge."""
+        entries = self.entries()
+        kept = []
+        for entry in entries:
+            refs = [r for r in (entry.refs if entry.type == "note" else entry.files) if "/" in r or "." in r]
+            if refs and not any(r in tracked for r in refs):
+                continue
+            if entry.type == "files":
+                entry = entry.model_copy(update={"files": [f for f in entry.files if f in tracked]})
+            kept.append(entry)
+        if len(kept) != len(entries):
+            self._rewrite(kept)
+        return len(entries) - len(kept)
+
+    def enforce_caps(self) -> None:
+        entries = self.entries()
+        notes = [e for e in entries if e.type == "note"]
+        files = [e for e in entries if e.type == "files"]
+        if len(notes) <= MAX_NOTES and len(files) <= MAX_FILE_ENTRIES:
+            return
+        notes = sorted(notes, key=lambda e: e.created_at)[-MAX_NOTES:]
+        files = sorted(files, key=lambda e: e.created_at)[-MAX_FILE_ENTRIES:]
+        self._rewrite(sorted(notes + files, key=lambda e: e.created_at))
 
     def prune(self, entry_id: str) -> bool:
         entries = self.entries()

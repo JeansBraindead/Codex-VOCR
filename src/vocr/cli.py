@@ -373,6 +373,25 @@ def _run_and_report(ctx: Ctx, tasks: list, workers: Optional[int]) -> None:
         echo(f"Pruefen: vocr diff {accepted[0]}   Uebernehmen: vocr promote {' '.join(accepted)}", "green")
     if any(t.status in {TaskStatus.needs_changes, TaskStatus.blocked} for t in results):
         echo("Details: vocr show <task>   Nochmal versuchen: vocr run --retry", "yellow")
+    _housekeeping(ctx)
+
+
+def _housekeeping(ctx: Ctx) -> None:
+    """Cheap size checks; distill/compact only when a cap is exceeded."""
+    from vocr import sessions
+
+    try:
+        summary = sessions.compact(ctx)
+        if summary:
+            echo(
+                f"Wissen aktualisiert: {summary['added']} neu, {summary['updated']} praezisiert, "
+                f"{summary['removed'] + summary['stale_notes']} verworfen, {summary['sessions_deleted']} Protokolle geloescht.",
+                "cyan",
+            )
+        if ctx.ledger.compact_if_large():
+            echo("Ledger verdichtet (abgeschlossene Tasks zusammengefasst).", "cyan")
+    except Exception as exc:  # noqa: BLE001 - housekeeping never fails a command
+        echo(f"Aufraeumen uebersprungen: {exc}", "yellow")
 
 
 @app.command()
@@ -411,6 +430,14 @@ def status() -> None:
     ui.task_table([(t.id, runner.shown_status(t, run_active), t.title) for t in tasks])
     if any(runner.shown_status(t, run_active) == "abgebrochen" for t in tasks):
         echo("  Abgebrochene Laeufe setzt `vocr run` fort.", "yellow")
+    from vocr.models import utc_now
+
+    idle = [
+        t.id for t in tasks
+        if t.status in {TaskStatus.needs_changes, TaskStatus.blocked} and (utc_now() - t.updated_at).days >= 7
+    ]
+    if idle:
+        echo(f"  Seit ueber 7 Tagen liegen: {', '.join(idle)} (Worktree belegt Platz) -> `vocr run --retry` oder `vocr abort <id>`", "yellow")
     by_id = {t.id: t for t in tasks}
     for task in tasks:
         dead = [d for d in task.depends_on if d in by_id and by_id[d].status == TaskStatus.aborted]
@@ -481,6 +508,7 @@ def promote(
             continue
         sha = runner.promote(ctx, task)
         ui.celebrate(f"{task.id} promotet ({sha[:8]})")
+    _housekeeping(ctx)
     nxt = guards.ready_tasks(ctx.ledger.tasks())
     if nxt:
         echo(f"Jetzt bereit: {', '.join(t.id for t in nxt)} -> vocr run", "cyan")
@@ -526,6 +554,14 @@ def usage() -> None:
         mark = " ~geschaetzt" if est else ""
         cost_text = f"  ${cost:.3f}" if cost else ""
         echo(f"{key:30} {int(inp):>10} {int(cached):>10} {int(out):>10}{cost_text}{mark}")
+    from vocr import sessions
+
+    stats = sessions.slice_stats(ctx.paths)
+    if stats["hit_rate"] is not None:
+        echo(
+            f"Graph-Slices: {stats['hit_rate']:.0%} der Worker-Lesezugriffe lagen im Ausschnitt "
+            f"({stats['outside_slice']} von {stats['worker_reads']} ausserhalb)."
+        )
 
 
 # --------------------------------------------------------------------------- debug
@@ -549,6 +585,15 @@ def context_cmd(query: str, files: int = typer.Option(12, "--files")) -> None:
 def memory_list() -> None:
     for entry in ProjectMemory(Ctx.load().paths.memory).notes():
         echo(f"{entry.id}  [{entry.kind}] {entry.text}  ({entry.task_id})")
+
+
+@memory_app.command("compact")
+def memory_compact() -> None:
+    """Protokolle abgeschlossener Tasks jetzt auswerten, ins Wissen mergen, loeschen."""
+    from vocr import sessions
+
+    summary = sessions.compact(Ctx.load(), force=True)
+    echo(str(summary) if summary else "Keine Protokolle vorhanden.")
 
 
 @memory_app.command("prune")

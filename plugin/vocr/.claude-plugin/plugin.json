@@ -1,6 +1,6 @@
 {
   "name": "vocr",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "VOCR: Vision / Organize / Code / Review - gepruefte Aenderungen ueber Worker in Git-Worktrees.",
   "author": {
     "name": "JeansBraindead"

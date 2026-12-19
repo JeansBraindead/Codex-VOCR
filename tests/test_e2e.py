@@ -427,3 +427,21 @@ def test_commit_plan_renumbers_taken_ids(repo: Path) -> None:
     stored = visionary.commit_plan(ctx, [Task(id="T1", vision_id="V", title="b", scope=["src/**"]), Task(id="T2", vision_id="V", title="c", scope=["tests/**"], depends_on=["T1"])])
     assert [t.id for t in stored] == ["T3", "T2"]
     assert stored[1].depends_on == ["T3"]
+
+
+def test_strict_isolation_runs_worker_in_sealed_workspace(repo: Path, monkeypatch) -> None:
+    seen = []
+
+    def write_and_look(cwd: Path) -> int:
+        seen.append(cwd)
+        return write_feature(cwd)
+
+    monkeypatch.setenv("VOCR_ISOLATION", "strict")
+    FakeBackend.write_plan = [write_and_look]
+    assert invoke("vision", structured(), "--yes").exit_code == 0
+    ctx = Ctx.load()
+    task = ctx.ledger.task("T1")
+    assert task.status == TaskStatus.accepted
+    assert seen and Path(task.worktree).resolve() not in {seen[0].resolve(), *seen[0].resolve().parents}  # not the worktree
+    assert not seen[0].exists()  # sealed workspace removed afterwards
+    assert (Path(task.worktree) / "src" / "feature.py").read_text(encoding="utf-8").startswith("def feature")

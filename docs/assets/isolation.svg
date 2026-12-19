@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 380" width="880" height="380" role="img" aria-labelledby="t d">
+  <title id="t">Sealed roles</title>
+  <desc id="d">Only the orchestrator knows the whole picture: vision, plan, ledger, memory and graph. It hands each role a sealed package of contract, graph slice, tools and instructions. Planner, worker and reviewer are separate processes without shared conversation, MCP servers, web access, CLI memories or session history, and they do not know each other. In strict isolation the worker runs in a temporary workspace with target files in full and dependencies as signature skeletons, and asks for more context, which the orchestrator adds deterministically.</desc>
+  <style>
+    .orch { fill: #257de0; }
+    .on-blue { fill: #ffffff; }
+    .box { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .seal { fill: none; stroke: #8c959f; stroke-width: 1.5; stroke-dasharray: 4 4; }
+    .pkg { fill: #fff4ec; stroke: #f47230; stroke-width: 1.2; }
+    .pkg-ink { fill: #b4480f; }
+    .ink { fill: #191919; }
+    .muted { fill: #666666; }
+    .line { stroke: #8c959f; stroke-width: 2; fill: none; }
+    .arrow { fill: #8c959f; }
+    .no { stroke: #8c959f; stroke-width: 1.5; }
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .orch { fill: #338ced; }
+      .box { fill: #161b22; stroke: #30363d; }
+      .seal { stroke: #6e7681; }
+      .pkg { fill: #2a1a10; stroke: #e76624; }
+      .pkg-ink { fill: #f0a070; }
+      .ink { fill: #efefef; }
+      .muted { fill: #9c9c9c; }
+      .line { stroke: #6e7681; }
+      .arrow { fill: #6e7681; }
+      .no { stroke: #6e7681; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <rect class="bg" x="0.5" y="0.5" width="879" height="379" rx="14"/>
+
+  <!-- orchestrator -->
+  <rect class="orch" x="20" y="110" width="210" height="150" rx="12"/>
+  <text class="on-blue" x="125" y="142" text-anchor="middle" font-size="17" font-weight="700">Orchestrator</text>
+  <text class="on-blue" x="125" y="164" text-anchor="middle" font-size="12">knows the whole picture</text>
+  <text class="on-blue" x="40" y="192" font-size="12">• vision &amp; plan</text>
+  <text class="on-blue" x="40" y="210" font-size="12">• ledger, gates, git</text>
+  <text class="on-blue" x="40" y="228" font-size="12">• project knowledge</text>
+  <text class="on-blue" x="40" y="246" font-size="12">• repo graph</text>
+
+  <!-- package legend -->
+  <rect class="pkg" x="262" y="160" width="138" height="50" rx="8"/>
+  <text class="pkg-ink" x="331" y="180" text-anchor="middle" font-size="12" font-weight="700">sealed package</text>
+  <text class="pkg-ink" x="331" y="198" text-anchor="middle" font-size="11">contract · slice · tools · rules</text>
+  <path class="line" d="M230,185 L258,185" marker-end="url(#a)"/>
+
+  <!-- roles -->
+  <g>
+    <rect class="seal" x="440" y="20" width="420" height="96" rx="12"/>
+    <rect class="box" x="456" y="34" width="130" height="68" rx="9"/>
+    <text class="ink" x="521" y="64" text-anchor="middle" font-size="15" font-weight="700">Planner</text>
+    <text class="muted" x="521" y="84" text-anchor="middle" font-size="11">read-only</text>
+    <text class="muted" x="602" y="58" font-size="12">sees: approved vision, overview,</text>
+    <text class="muted" x="602" y="76" font-size="12">graph slice → returns JSON plan</text>
+    <text class="muted" x="602" y="94" font-size="12">(schema enforced by the CLI)</text>
+  </g>
+  <g>
+    <rect class="seal" x="440" y="136" width="420" height="104" rx="12"/>
+    <rect class="box" x="456" y="150" width="130" height="76" rx="9"/>
+    <text class="ink" x="521" y="182" text-anchor="middle" font-size="15" font-weight="700">Worker</text>
+    <text class="muted" x="521" y="202" text-anchor="middle" font-size="11">own worktree or</text>
+    <text class="muted" x="521" y="216" text-anchor="middle" font-size="11">sealed stub workspace</text>
+    <text class="muted" x="602" y="172" font-size="12">sees: contract, slice, scope policy</text>
+    <text class="muted" x="602" y="190" font-size="12">strict: targets in full, deps as signatures;</text>
+    <text class="muted" x="602" y="208" font-size="12">asks for more → orchestrator adds it</text>
+    <text class="muted" x="602" y="226" font-size="12">does not know a reviewer exists</text>
+  </g>
+  <g>
+    <rect class="seal" x="440" y="260" width="420" height="96" rx="12"/>
+    <rect class="box" x="456" y="274" width="130" height="68" rx="9"/>
+    <text class="ink" x="521" y="304" text-anchor="middle" font-size="15" font-weight="700">Reviewer</text>
+    <text class="muted" x="521" y="324" text-anchor="middle" font-size="11">other provider</text>
+    <text class="muted" x="602" y="298" font-size="12">sees: contract, diff (or delta), gate</text>
+    <text class="muted" x="602" y="316" font-size="12">results, worker claims to verify</text>
+    <text class="muted" x="602" y="334" font-size="12">→ returns JSON verdict + findings</text>
+  </g>
+  <path class="line" d="M400,175 C420,175 420,68 436,68" marker-end="url(#a)"/>
+  <path class="line" d="M400,188 L436,188" marker-end="url(#a)"/>
+  <path class="line" d="M400,200 C420,200 420,308 436,308" marker-end="url(#a)"/>
+
+  <!-- not loaded -->
+  <text class="ink" x="20" y="300" font-size="13" font-weight="700">Never loaded into a role</text>
+  <text class="muted" x="20" y="320" font-size="12">MCP servers (incl. VOCR) · web search · CLI memories</text>
+  <text class="muted" x="20" y="338" font-size="12">session history · user config · the other roles</text>
+  <line class="no" x1="20" y1="352" x2="380" y2="352"/>
+</svg>

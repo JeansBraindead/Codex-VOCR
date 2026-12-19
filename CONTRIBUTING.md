@@ -29,5 +29,9 @@ identity (`git config --global user.name/user.email`).
 - Tests must pass on Windows and Linux (CI runs both).
 - If you change the skill, update both copies (`src/vocr/skill/SKILL.md` and
   `plugin/vocr/skills/vocr/SKILL.md`); a test checks they are identical.
+- Docs on GitHub are in English. If you change user-facing behaviour, a
+  command or a setting, update both `README.md` and the German
+  `README.de.md` (the settings tables must list the same keys and defaults
+  as `Settings` in `src/vocr/config.py`).
 - Never weaken a gate silently. Changes to promote, scope or secret handling
   need a sentence in the PR on why they stay safe.

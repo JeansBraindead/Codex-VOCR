@@ -39,7 +39,11 @@ class Settings(BaseModel):
     # default = backend defaults; max = strongest model, highest effort everywhere.
     # Explicit *_model / *_effort settings always win over the tier.
     cost_mode: Literal["sparsam", "default", "max"] = "default"
-    prompt_mode: Literal["inline", "files"] = "inline"  # inline = contract + graph slice appended after the cached prefix
+    prompt_mode: Literal["inline", "files"] = "inline"
+    # strict: the worker runs in a separate stub workspace (target files full,
+    # dependencies as signature skeletons, more on request); normal: full worktree.
+    isolation: Literal["normal", "strict"] = "normal"
+    isolation_expand_rounds: int = Field(default=3, ge=0, le=6)  # inline = contract + graph slice appended after the cached prefix
     planner_model: str = ""  # empty = chosen by cost_mode; also used by the question resolver
     worker_model: str = ""
     reviewer_model: str = ""
@@ -47,6 +51,7 @@ class Settings(BaseModel):
     worker_effort: str = ""
     reviewer_effort: str = ""
     token_budget_factor: float = Field(default=4.0, ge=0)  # stop retries above factor x median worker tokens; 0 = off
+    session_cap_mb: float = Field(default=20.0, gt=0)  # distill + delete .vocr/sessions above this size
     load_project_docs: bool = True  # let workers read the repo's AGENTS.md/CLAUDE.md conventions
     codex_model: str = ""
     claude_model: str = ""
