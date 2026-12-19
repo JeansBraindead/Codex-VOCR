@@ -232,3 +232,15 @@ def test_strict_schema_closes_objects():
     finding = schema["$defs"]["Finding"]
     assert finding["additionalProperties"] is False and set(finding["required"]) == set(finding["properties"])
     assert "default" not in str(schema)
+
+
+def test_codex_falls_back_to_app_bundled_binary(monkeypatch, tmp_path):
+    from vocr import backends
+    from vocr.config import Settings
+
+    exe = tmp_path / "codex.exe"
+    exe.write_text("", encoding="utf-8")
+    monkeypatch.setattr(backends.shutil, "which", lambda name: None)
+    monkeypatch.setattr(backends, "_BUNDLED", [str(exe)])
+    assert backends.CodexBackend(Settings()).executable == str(exe)
+    assert backends.CodexBackend(Settings(codex_command="C:/missing/codex.cmd")).executable is None  # explicit path is respected
