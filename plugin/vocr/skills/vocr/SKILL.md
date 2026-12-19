@@ -23,7 +23,7 @@ VOCR-Gate, nicht du.
    mit seinen Antworten `vocr_vision` erneut aufrufen.
 4. Antwort `planned`: Plan zeigen (Tasks, Scope, Checks, `dropped_checks`).
    **Nur mit Zustimmung des Users** `vocr_run` aufrufen (nicht bei "nur planen").
-5. Fortschritt: alle 1-2 Minuten `vocr_status` bzw. `vocr_log`. Laeufe dauern
+5. Fortschritt: `vocr_status` mit `wait_seconds: 50` in einer Schleife (wartet auf Aenderungen), bei Bedarf `vocr_log`. Laeufe dauern
    Minuten bis Stunden; nicht hektisch pollen.
 6. Task `accepted`: Zusammenfassung von `vocr_diff` (gerne `stat: true` zuerst)
    und Review zeigen, dann fragen, ob uebernommen werden soll.

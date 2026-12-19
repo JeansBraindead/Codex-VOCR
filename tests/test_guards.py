@@ -391,3 +391,31 @@ def test_scan_secrets_empty():
 def test_gitleaks_missing(monkeypatch, tmp_path):
     monkeypatch.setattr("vocr.guards.which", lambda name: None)
     assert scan_with_gitleaks(tmp_path) is None
+
+
+def test_gitleaks_invocation_and_findings(monkeypatch, tmp_path):
+    import json
+    import subprocess
+    from pathlib import Path
+
+    captured: dict = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        report_idx = cmd.index("--report-path") + 1
+        Path(cmd[report_idx]).write_text(
+            json.dumps([{"RuleID": "generic-api-key", "File": "src/a.py", "StartLine": 4}]),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    monkeypatch.setattr("vocr.guards.which", lambda name: "gitleaks")
+    monkeypatch.setattr("vocr.guards.subprocess.run", fake_run)
+    issues = scan_with_gitleaks(tmp_path, "abc..def")
+    assert issues == ["Moegliches Secret (gitleaks:generic-api-key) in src/a.py:4"]
+    assert "--log-opts=abc..def" in captured["cmd"]
+    assert captured["kwargs"]["stdin"] is subprocess.DEVNULL
+    assert captured["kwargs"]["encoding"] == "utf-8"
+    assert captured["kwargs"]["errors"] == "replace"
+    assert "ungueltige" in scan_with_gitleaks(tmp_path, "-evil")[0]

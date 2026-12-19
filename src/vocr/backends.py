@@ -34,6 +34,13 @@ M = TypeVar("M", bound=BaseModel)
 
 LOG_CAP = 200_000
 
+# Set when the user interrupts a run: every running CLI tree is killed and no
+# new model call starts. Cleared by RunLock when a new run begins.
+STOP = threading.Event()
+# While a run holds the lock, each worker/reviewer process records its PID here
+# so a later `vocr run` can kill orphans of a hard-killed VOCR (taskkill /F, OOM).
+PID_DIR: Path | None = None
+
 
 class Backend(Protocol):
     name: str
@@ -54,9 +61,80 @@ class Backend(Protocol):
 # --------------------------------------------------------------------------- process helper
 
 
+def _image_name(pid: int) -> str:
+    """Executable name of a live process, "" if gone. Guards against PID reuse."""
+    try:
+        if os.name == "nt":
+            out = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                capture_output=True, text=True, errors="replace", timeout=15, check=False,
+            ).stdout.strip()
+            if not out.startswith('"'):
+                return ""
+            return out.split('","')[0].strip('"').lower()
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, errors="replace", timeout=15, check=False)
+        return out.stdout.strip().lower()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _record_pid(proc: subprocess.Popen) -> Path | None:
+    if PID_DIR is None:
+        return None
+    try:
+        PID_DIR.mkdir(parents=True, exist_ok=True)
+        path = PID_DIR / f"{proc.pid}.json"
+        path.write_text(json.dumps({"pid": proc.pid, "image": _image_name(proc.pid)}), encoding="utf-8")
+        return path
+    except OSError:
+        return None
+
+
+def kill_orphans(pid_dir: Path) -> int:
+    """Kill CLI process trees left behind by a VOCR process that died hard."""
+    killed = 0
+    if not pid_dir.is_dir():
+        return 0
+    for path in pid_dir.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            pid, image = int(data["pid"]), str(data.get("image") or "")
+        except (OSError, ValueError, KeyError, TypeError):
+            path.unlink(missing_ok=True)
+            continue
+        if image and _image_name(pid) == image:
+            _kill_pid_tree(pid)
+            killed += 1
+        path.unlink(missing_ok=True)
+    return killed
+
+
+def _kill_pid_tree(pid: int) -> None:
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        import signal
+
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
+
 def _kill_tree(proc: subprocess.Popen) -> None:
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            proc.kill()
     else:
         import signal
 
@@ -80,6 +158,8 @@ def run_process(
     Returns (exit_code, output, timed_out, seconds).
     """
     started = time.monotonic()
+    if STOP.is_set():
+        return 130, "[vocr] Abgebrochen.", False, 0.0
     try:
         proc = subprocess.Popen(
             command,
@@ -102,7 +182,7 @@ def run_process(
             assert proc.stdin is not None
             proc.stdin.write(stdin_text)
             proc.stdin.close()
-        except (BrokenPipeError, OSError):
+        except (BrokenPipeError, OSError, ValueError):
             pass
 
     threading.Thread(target=feed, daemon=True).start()
@@ -121,23 +201,49 @@ def run_process(
             for line in proc.stdout:
                 line = line.rstrip("\n")
                 if size < LOG_CAP:
-                    lines.append(line)
-                    size += len(line) + 1
+                    remaining = LOG_CAP - size
+                    clipped = line if len(line) + 1 <= remaining else line[:remaining]
+                    lines.append(clipped)
+                    size += len(clipped) + 1
                 if on_line:
-                    on_line(line)
+                    try:
+                        on_line(line)
+                    except Exception:  # noqa: BLE001 - never stall stdout drain on callback error
+                        pass
         except (OSError, ValueError):
             pass
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    pid_file = _record_pid(proc)
+    stopped = False
     try:
-        exit_code = proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        on_timeout()
-        try:
-            exit_code = proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            exit_code = 124
+        deadline = started + timeout
+        while True:
+            try:
+                exit_code = proc.wait(timeout=max(0.05, min(1.0, deadline - time.monotonic())))
+                break
+            except subprocess.TimeoutExpired:
+                if STOP.is_set():
+                    stopped = True
+                    _kill_tree(proc)
+                    exit_code = 130
+                    break
+                if time.monotonic() >= deadline:
+                    on_timeout()
+                    try:
+                        exit_code = proc.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        exit_code = 124
+                    break
+    except BaseException:
+        # Ctrl-C / crash in VOCR: never leave a model CLI running on its own.
+        STOP.set()
+        _kill_tree(proc)
+        raise
+    finally:
+        if pid_file is not None:
+            pid_file.unlink(missing_ok=True)
     # Orphaned grandchildren may keep the pipe open; never hang on them.
     reader.join(timeout=10)
     if reader.is_alive() and proc.stdout is not None:
@@ -148,6 +254,8 @@ def run_process(
     if timed_out.is_set():
         lines.append(f"[vocr] Timeout nach {timeout}s, Prozess beendet.")
         exit_code = 124
+    elif stopped:
+        lines.append("[vocr] Abgebrochen.")
     return exit_code, "\n".join(lines), timed_out.is_set(), time.monotonic() - started
 
 
@@ -230,12 +338,18 @@ def parse_codex_output(raw: str) -> tuple[str, Usage | None]:
     return final_text, usage
 
 
+def _supports_config_flag(help_text: str) -> bool:
+    return bool(re.search(r"(?<!\w)(?:-c|--config)(?!\w)", help_text))
+
+
 class CodexBackend:
     name = "codex"
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.executable = shutil.which(settings.codex_command or "codex")
+        self.model_override: str | None = None
+        self.effort_override: str | None = None
 
     def available(self) -> bool:
         return self.executable is not None
@@ -249,14 +363,21 @@ class CodexBackend:
         else:
             command += ["--sandbox", "workspace-write" if mode == "write" else "read-only"]
         command += ["--cd", str(cwd), "--skip-git-repo-check"]
+        if _supports_config_flag(help_text):
+            # Disable MCP servers selectively (no --ignore-user-config) to avoid
+            # loading VOCR's own MCP server and keep user auth/config intact.
+            command += ["-c", "mcp_servers={}"]
+            if self.effort_override:
+                command += ["-c", f"model_reasoning_effort={self.effort_override}"]
         if "--color" in help_text:
             command += ["--color", "never"]
         if "--json" in help_text:
             command.append("--json")
         if "--output-last-message" in help_text:
             command += ["--output-last-message", str(last_message)]
-        if self.settings.codex_model:
-            command += ["--model", self.settings.codex_model]
+        model = self.model_override or self.settings.codex_model
+        if model:
+            command += ["--model", model]
         command.append("-")  # prompt from stdin
         return command
 
@@ -296,22 +417,45 @@ class ClaudeBackend:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.executable = shutil.which(settings.claude_command or "claude")
+        self.model_override: str | None = None
+        self.effort_override: str | None = None
 
     def available(self) -> bool:
         return self.executable is not None
 
     def build_command(self, mode: Mode) -> list[str]:
         assert self.executable
-        command = [self.executable, "-p", "--output-format", "json"]
+        command = [
+            self.executable,
+            "-p",
+            "--output-format",
+            "json",
+            # Isolate from user/project MCP servers (prevents VOCR MCP recursion
+            # and avoids sending unused MCP schemas on every turn).
+            "--strict-mcp-config",
+            "--no-session-persistence",
+        ]
+        if not self.settings.load_project_docs:
+            command += ["--setting-sources", ""]
         if mode == "write":
             tools = self.WRITE_TOOLS + (",Bash" if self.settings.claude_allow_bash else "")
-            command += ["--permission-mode", "acceptEdits", "--allowedTools", tools]
+            command += ["--permission-mode", "acceptEdits", "--tools", tools, "--allowedTools", tools]
             if not self.settings.claude_allow_bash:
                 command += ["--disallowedTools", "Bash"]
         else:
-            command += ["--allowedTools", self.READ_TOOLS, "--disallowedTools", "Edit,Write,MultiEdit,Bash,NotebookEdit"]
-        if self.settings.claude_model:
-            command += ["--model", self.settings.claude_model]
+            command += [
+                "--tools",
+                self.READ_TOOLS,
+                "--allowedTools",
+                self.READ_TOOLS,
+                "--disallowedTools",
+                "Edit,Write,MultiEdit,Bash,NotebookEdit",
+            ]
+        model = self.model_override or self.settings.claude_model
+        if model:
+            command += ["--model", model]
+        if self.effort_override:
+            command += ["--effort", self.effort_override]
         return command
 
     def run(self, prompt: str, *, cwd: Path, mode: Mode, timeout: int, on_line: LineCallback | None = None) -> BackendResult:
@@ -335,16 +479,34 @@ class ClaudeBackend:
 
 
 def parse_claude_output(raw: str) -> tuple[str, Usage | None, bool]:
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start < 0 or end <= start:
-        return raw.strip(), None, False
-    try:
-        data = json.loads(raw[start : end + 1])
-    except json.JSONDecodeError:
-        return raw.strip(), None, False
-    if not isinstance(data, dict):
-        return raw.strip(), None, False
+    data: dict | None = None
+    # Prefer a standalone JSON result line from the tail so stray log lines
+    # containing braces before/after the JSON output cannot break parsing.
+    for line in reversed(raw.splitlines()):
+        stripped = line.strip()
+        if not (stripped.startswith("{") and stripped.endswith("}")):
+            continue
+        try:
+            candidate = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(candidate, dict) and (
+            candidate.get("type") == "result" or "result" in candidate or "usage" in candidate
+        ):
+            data = candidate
+            break
+    if data is None:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start < 0 or end <= start:
+            return raw.strip(), None, False
+        try:
+            candidate = json.loads(raw[start : end + 1])
+        except json.JSONDecodeError:
+            return raw.strip(), None, False
+        if not isinstance(candidate, dict):
+            return raw.strip(), None, False
+        data = candidate
     usage_data = data.get("usage") or {}
     usage = Usage(
         input_tokens=int(usage_data.get("input_tokens") or 0)
@@ -369,21 +531,37 @@ def get_backend(name: str, settings: Settings) -> Backend:
         raise VocrError(f"Unbekanntes Backend '{name}'.") from exc
 
 
+def _apply_role(backend: Backend, *, model: str = "", effort: str = "") -> Backend:
+    if model.strip() and hasattr(backend, "model_override"):
+        backend.model_override = model.strip()  # type: ignore[attr-defined]
+    if effort.strip() and hasattr(backend, "effort_override"):
+        backend.effort_override = effort.strip()  # type: ignore[attr-defined]
+    return backend
+
+
 def worker_backend(settings: Settings) -> Backend:
     return get_backend(settings.provider, settings)
+
+
+def planner_backend(settings: Settings) -> Backend:
+    """Planner / question-resolver backend (defaults to worker provider/model)."""
+    return _apply_role(
+        get_backend(settings.provider, settings),
+        model=settings.planner_model,
+        effort=settings.planner_effort,
+    )
 
 
 def reviewer_backend(settings: Settings) -> Backend:
     """`auto` picks the other provider when it is installed (independent
     second opinion), else falls back to the worker provider."""
     if settings.reviewer != "auto":
-        return get_backend(settings.reviewer, settings)
-    other = "claude" if settings.provider == "codex" else "codex"
-    if other in BACKENDS:
-        candidate = get_backend(other, settings)
-        if candidate.available():
-            return candidate
-    return worker_backend(settings)
+        backend = get_backend(settings.reviewer, settings)
+    else:
+        other = "claude" if settings.provider == "codex" else "codex"
+        candidate = get_backend(other, settings) if other in BACKENDS else None
+        backend = candidate if candidate is not None and candidate.available() else worker_backend(settings)
+    return _apply_role(backend, model=settings.reviewer_model, effort=settings.reviewer_effort)
 
 
 # --------------------------------------------------------------------------- structured output

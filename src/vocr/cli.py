@@ -112,11 +112,13 @@ def _doctor(ctx: Ctx) -> None:
         backend = get_backend(name, ctx.settings)
         role = " (Worker/Planer)" if name == ctx.settings.provider else ""
         if backend.available():
-            echo(f"  [ok] {name} gefunden: {shutil.which(name)}{role}", "green")
+            echo(f"  [ok] {name} gefunden: {getattr(backend, 'executable', None) or shutil.which(name)}{role}", "green")
         else:
             echo(f"  [{'!' if role else '-'}] {name} nicht gefunden{role}", "yellow" if role else None)
             ok = ok and not role
     echo(f"  Reviewer: {reviewer_backend(ctx.settings).name} | Sandbox: {ctx.settings.sandbox}")
+    gitleaks = shutil.which("gitleaks")
+    echo(f"  [{'ok' if gitleaks else '-'}] gitleaks {'gefunden: ' + gitleaks if gitleaks else 'nicht gefunden (optional)'}", "green" if gitleaks else None)
     if ctx.settings.provider == "codex":
         echo("  Tipp: Login einmalig mit `codex login` (ChatGPT-Konto).")
     if os.name == "nt":
@@ -338,10 +340,13 @@ def run(
     visionary.require_backend(ctx)
     with runner.RunLock(ctx):
         stale = runner.recover_stale(ctx)
+        tasks = runner.select_runnable(ctx, task_ids, retry)
         if stale:
-            echo(f"Abgebrochene Laeufe gefunden, als blocked markiert: {', '.join(stale)}", "yellow")
-            retry = True
-        _run_and_report(ctx, runner.select_runnable(ctx, task_ids, retry), workers)
+            echo(f"Abgebrochene Laeufe gefunden, werden fortgesetzt: {', '.join(stale)}", "yellow")
+            if not task_ids:  # resume only what crashed, not tasks the user gave up on
+                known = {t.id for t in tasks}
+                tasks += [t for t in runner.select_runnable(ctx, stale, True) if t.id not in known]
+        _run_and_report(ctx, tasks, workers)
 
 
 @app.command()
@@ -387,6 +392,8 @@ def show(task_id: str) -> None:
     echo(f"  {last.summary}")
     for issue in last.gate_issues:
         echo(f"  [gate] {issue}", "yellow")
+    for question in last.questions:
+        echo(f"  [frage] {question}", "yellow")
     for finding in last.findings:
         where = f"{finding.path}:{finding.line or ''}" if finding.path else ""
         echo(f"  [{finding.severity}] {where} {finding.body}")
@@ -604,7 +611,7 @@ def update(ref: str = typer.Option("main", "--ref", envvar="VOCR_REF", help="Bra
     if subprocess.run(upgrade, check=False).returncode != 0:
         echo("`uv tool upgrade` ging nicht, installiere neu ...", "yellow")
         if subprocess.run(fallback, check=False).returncode != 0:
-            raise VocrError("Update fehlgeschlagen (siehe Ausgabe oben).")
+            raise VocrError("Update fehlgeschlagen (siehe oben). Laufen Codex-App/Claude mit VOCR-Plugin, erst schliessen.")
     if refresh and subprocess.run(refresh, check=False).returncode != 0:
         echo("Host-Eintraege nicht vollstaendig aufgefrischt: `vocr hosts install`.", "yellow")
     echo("Update fertig.", "green")

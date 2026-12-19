@@ -140,3 +140,56 @@ def test_check_that_commits_is_a_gate_failure(repo: Path, monkeypatch: pytest.Mo
     assert invoke("vision", structured(), "--yes").exit_code == 0
     review = Ctx.load().ledger.last_review("T1")
     assert any("selbst committet" in issue for issue in review.gate_issues)
+
+
+def test_run_allowed_respects_negation():
+    from vocr.models import Intake
+
+    for text in ("keine Worker starten, nur anschauen", "nicht ausfuehren", "no go", "Kategorie egal", "nur planen"):
+        assert not Intake(bounds=text).run_allowed(), text
+    for text in ("bis Review", "go", "umsetzen bis Review, nicht pushen", "Worker starten, max 2 Retries"):
+        assert Intake(bounds=text).run_allowed(), text
+
+
+def test_torn_ledger_line_does_not_swallow_next_event(tmp_path):
+    from vocr.ledger import Ledger
+
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger(path)
+    ledger.append("note", {"a": 1})
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"type": "torn"')
+    ledger.append("note", {"b": 2})
+    assert [e.payload for e in Ledger(path).events()] == [{"a": 1}, {"b": 2}]
+
+
+def test_stop_flag_kills_running_process(tmp_path):
+    import sys
+    import threading
+
+    from vocr import backends
+
+    backends.STOP.clear()
+    timer = threading.Timer(1.0, backends.STOP.set)
+    timer.start()
+    try:
+        code, out, timed_out, seconds = backends.run_process(
+            [sys.executable, "-c", "import time; time.sleep(60)"], cwd=tmp_path, stdin_text="", timeout=120
+        )
+    finally:
+        timer.cancel()
+        backends.STOP.clear()
+    assert code == 130 and not timed_out and seconds < 30
+
+
+def test_mcp_negotiates_version_and_annotates_tools():
+    from vocr import mcp_server
+
+    init = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}})
+    assert init["result"]["protocolVersion"] == mcp_server.PROTOCOL_VERSION
+    assert init["result"]["instructions"]
+    tools = {t["name"]: t for t in mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
+    assert tools["vocr_status"]["annotations"]["readOnlyHint"] is True
+    assert tools["vocr_promote"]["annotations"]["destructiveHint"] is True
+    bad = mcp_server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope"}})
+    assert bad["error"]["code"] == -32602

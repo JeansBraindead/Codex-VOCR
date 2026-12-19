@@ -301,7 +301,7 @@ def test_stale_running_task_recovered(repo: Path) -> None:
     ctx = Ctx.load()
     ctx.ledger.update_task("T1", status=TaskStatus.running)
     result = invoke("run")
-    assert "blocked markiert" in result.output
+    assert "werden fortgesetzt" in result.output
     assert ctx.ledger.task("T1").status == TaskStatus.accepted
 
 

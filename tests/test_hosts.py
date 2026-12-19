@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import vocr
 import json
 import subprocess
 import tomllib
@@ -269,7 +270,7 @@ def test_plugin_manifests_are_consistent():
     ]
     data = {f: json.loads((ROOT / f).read_text(encoding="utf-8")) for f in files}
     for f in files[:3]:
-        assert data[f]["name"] == "vocr" and data[f]["version"] == "0.2.0"
+        assert data[f]["name"] == "vocr" and data[f]["version"] == vocr.__version__
     for f in ("plugin/vocr/.mcp.json", "plugin/vocr/mcp.json"):
         assert data[f]["mcpServers"]["vocr"]["args"] == ["serve-mcp"]
 
@@ -278,12 +279,13 @@ def test_plugin_manifests_are_consistent():
 
 
 def test_update_commands_and_flags():
+    assert hosts.update_commands("uv", "vocr", ["codex"])[0] == ["uv", "tool", "upgrade", "vocr"]
     cmds = hosts.update_commands("uv", "vocr", ["codex"], ref="dev")
-    assert cmds[0] == ["uv", "tool", "upgrade", "vocr"]
+    assert cmds[0] == cmds[1]  # a chosen ref is reinstalled directly, upgrade would ignore it
     assert cmds[1][-1] == "git+https://github.com/JeansBraindead/Codex-VOCR@dev"
     assert cmds[2] == ["vocr", "hosts", "install", "--codex", "--no-claude-code", "--no-claude-desktop"]
     assert hosts.update_commands("uv", "vocr", [])[2] == []
-    script = hosts.windows_update_script(cmds)
+    script = hosts.windows_update_script(hosts.update_commands("uv", "vocr", ["codex"]))
     assert "uv tool upgrade vocr || uv tool install" in script and "hosts install --codex" in script
 
 
