@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 330" width="880" height="330" role="img" aria-labelledby="t d">
+  <title id="t">Scope globs: the fence around a task</title>
+  <desc id="d">A scope is a list of path patterns, globs, such as src/vocr/ledger.py or src/**. It is a fence around the task. The worker may change only files inside the fence; the scope gate checks every changed file, including renames, after the worker is done. A narrow fence also pins those files into the graph slice. A broad fence like src/** is only a mild preference.</desc>
+
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+    .panel { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1; }
+    .edge { stroke: #c4cbd3; stroke-width: 1.5; }
+    .edge-hot { stroke: #257de0; stroke-width: 2.2; }
+    .node { fill: #ffffff; stroke: #8c959f; stroke-width: 1.5; }
+    .node-dim { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.2; }
+    .seed { fill: #f47230; stroke: #ffffff; stroke-width: 2; }
+    .rank { fill: #257de0; stroke: #ffffff; stroke-width: 2; }
+    .ring { fill: none; stroke: #f47230; stroke-width: 2; stroke-dasharray: 3 3; }
+    .ink { fill: #191919; } .muted { fill: #666666; } .faint { fill: #a0a7af; }
+    .num { fill: #ffffff; font-weight: 700; }
+    .bar-a { fill: #c4cbd3; } .bar-b { fill: #f47230; }
+    .fence { fill: none; stroke: #f47230; stroke-width: 2; stroke-dasharray: 6 4; }
+    .ok { fill: #1a7f37; } .no { fill: #cf222e; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .panel { fill: #161b22; stroke: #30363d; }
+      .edge { stroke: #30363d; } .edge-hot { stroke: #338ced; }
+      .node { fill: #0d1117; stroke: #8b949e; } .node-dim { fill: #0d1117; stroke: #30363d; }
+      .seed { fill: #e76624; stroke: #0d1117; } .rank { fill: #338ced; stroke: #0d1117; }
+      .ring { stroke: #e76624; }
+      .ink { fill: #efefef; } .muted { fill: #9c9c9c; } .faint { fill: #6e7681; }
+      .num { fill: #ffffff; }
+      .bar-a { fill: #30363d; } .bar-b { fill: #e76624; }
+      .fence { stroke: #e76624; }
+      .ok { fill: #3fb950; } .no { fill: #f85149; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="879" height="329" rx="14"/>
+  <text class="ink" x="24" y="40" font-size="19" font-weight="700">Scope globs: a fence around each task</text>
+  <text class="muted" x="24" y="62" font-size="13">scope: src/vocr/ledger.py, tests/test_ledger.py</text>
+  <rect class="fence" x="28" y="78" width="300" height="190" rx="10"/>
+  <text class="ok" x="44" y="100" font-size="15" font-weight="700">✓</text>
+  <text class="ink" x="66" y="100" font-size="13" font-family="ui-monospace, Consolas, monospace">src/vocr/ledger.py</text>
+  <text class="no" x="44" y="130" font-size="15" font-weight="700">✗</text>
+  <text class="muted" x="66" y="130" font-size="13" font-family="ui-monospace, Consolas, monospace">src/vocr/models.py</text>
+  <text class="no" x="44" y="160" font-size="15" font-weight="700">✗</text>
+  <text class="muted" x="66" y="160" font-size="13" font-family="ui-monospace, Consolas, monospace">src/vocr/runner.py</text>
+  <text class="ok" x="44" y="190" font-size="15" font-weight="700">✓</text>
+  <text class="ink" x="66" y="190" font-size="13" font-family="ui-monospace, Consolas, monospace">tests/test_ledger.py</text>
+  <text class="no" x="44" y="220" font-size="15" font-weight="700">✗</text>
+  <text class="muted" x="66" y="220" font-size="13" font-family="ui-monospace, Consolas, monospace">tests/test_guards.py</text>
+  <text class="no" x="44" y="250" font-size="15" font-weight="700">✗</text>
+  <text class="muted" x="66" y="250" font-size="13" font-family="ui-monospace, Consolas, monospace">README.md</text>
+  <text class="ink" x="360" y="92" font-size="14" font-weight="700">What a glob is</text>
+  <text class="muted" x="360" y="114" font-size="12">A path pattern: src/vocr/ledger.py is one file,</text>
+  <text class="muted" x="360" y="131" font-size="12">src/** is everything below src/, *.md every</text>
+  <text class="muted" x="360" y="148" font-size="12">Markdown file at the top level.</text>
+  <text class="ink" x="620" y="92" font-size="14" font-weight="700">Why the fence matters</text>
+  <text class="muted" x="620" y="114" font-size="12">The worker may change only files inside it.</text>
+  <text class="muted" x="620" y="131" font-size="12">After the worker, the scope gate checks every</text>
+  <text class="muted" x="620" y="148" font-size="12">changed file (renames too). Outside = rejected.</text>
+  <text class="ink" x="360" y="210" font-size="14" font-weight="700">How it saves tokens</text>
+  <text class="muted" x="360" y="232" font-size="12">A narrow fence (up to 20 files) is pinned into</text>
+  <text class="muted" x="360" y="249" font-size="12">the graph slice: the worker starts at the right</text>
+  <text class="muted" x="360" y="266" font-size="12">file instead of searching the repo for it.</text>
+  <text class="muted" x="28" y="300" font-size="12">Planner and Visionary may only narrow a scope you gave, never widen it. Overlapping fences never run in parallel.</text>
+</svg>

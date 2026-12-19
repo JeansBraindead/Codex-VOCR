@@ -229,24 +229,85 @@ what is active per role. In the plugin: `vocr_run` with `cost_mode`.
 
 ## Token savers
 
-- The worker prompt is byte-identical for every task and retry (prompt cache);
-  contract and graph slice are appended after it (`prompt_mode inline`), and
-  the files in the worktree remain the source of truth (`.vocr/VOCR_TASK.json`,
-  `VOCR_TASK.md`, `CONTEXT_PACK.txt`, `scope.json`).
-- Workers, planner and reviewer run isolated: no MCP servers (not even VOCR
-  itself), only the tools they need.
-- Incremental knowledge: reviewed work is treated as settled. Retry workers get
-  only the findings and the affected files; on re-review the reviewer sees only
-  its open findings and the delta. Before an incremental "accepted" counts, a
+**Where tokens go.** A model call does not read a task once: every round trip
+(read a file, run a tool, think, answer) sends the whole conversation again.
+So the bill is roughly *what a role has to read × how many round trips it
+needs × how many calls there are*. VOCR pushes on all three factors - and
+never by skipping a check.
+
+### The graph, slices and globs - in plain words
+
+Imagine giving a new colleague a 60-file project and one small job. You would
+not hand them the whole folder; you would say "these two files are yours, and
+these three are the ones they talk to." That sentence is the **graph slice**.
+VOCR writes it automatically, in four steps:
+
+<p align="center"><img src="docs/assets/graph-method.svg" alt="Four steps: map the repo as dots and lines, light up the task's files, let importance flow along the lines, cut the top files into a slice - about 1,000 tokens instead of 126,000" width="820"></p>
+
+1. **Map the repo once.** Every file is a dot. A line means "this file uses
+   that one" (imports and calls). The map is stored in `.vocr/graph.json`;
+   afterwards only files whose content changed are read again.
+2. **Light up the task.** The files named in the task's scope are pinned.
+   Files that share the task's words light up too (word ranking, BM25).
+3. **Let importance flow.** Light spreads along the lines (personalized
+   PageRank): what the target files use glows brightly, what uses them glows
+   a little, far-away files stay dark. Hub files cannot outshine the target.
+4. **Cut the slice.** The top files are kept: target files with their
+   relevant code lines (line numbers included), neighbours with one summary
+   line each. On VOCR's own repo that is about **1,000 tokens instead of about
+   126,000**. The slice is a map, not a cage: the worker can still open (in
+   strict mode: request) any file it needs, and VOCR logs how often that
+   happens to make the next slices better.
+
+**Globs** are the fence around a task:
+
+<p align="center"><img src="docs/assets/scope-globs.svg" alt="A scope is a fence of path patterns: files inside may change, the scope gate rejects changes outside; a narrow fence is pinned into the slice" width="820"></p>
+
+- A glob is a path pattern: `src/vocr/ledger.py` is one file, `src/**` is
+  everything below `src/`, `*.md` every Markdown file at the top level.
+- The worker may change only files inside the fence. After it is done, the
+  scope gate checks every changed file, renames included.
+- A narrow fence (up to 20 files) is pinned into the slice, so the worker
+  starts at the right file instead of searching for it. Planner and Visionary
+  may narrow the scope you gave, never widen it.
+- Fences also decide parallelism: overlapping tasks never run at the same time.
+
+Glossary: **graph** = the map of files and who uses whom · **slice** = the
+small, task-specific cut of that map · **glob** = a path pattern ·
+**seed** = a file the task points at directly · **PageRank** = "importance
+flows along the lines", the idea behind early web search.
+
+### All token savers
+
+**Less to read**
+- Graph slice instead of repo search (see above); in `isolation strict` the
+  worker gets the target files in full and every other file only as
+  signatures.
+- Workers, planner and reviewer start sealed: no MCP servers (not even VOCR
+  itself), no web search, no CLI memories, no session history, only the tools
+  they need.
+- Incremental knowledge: reviewed work is settled. Retry workers get only the
+  findings and the affected files; on re-review the reviewer sees only its
+  open findings and the delta. Before an incremental "accepted" counts, a
   full final review runs.
+- Retries get only distilled error output, not full logs.
+- Project knowledge from accepted reviews, distilled and capped, so it never
+  grows into a second repo.
+
+**Cheaper calls**
+- The worker prompt is byte-identical for every task and retry, so it is
+  served from the prompt cache; contract and slice are appended after it
+  (`prompt_mode inline`). The files in the worktree stay the source of truth
+  (`.vocr/VOCR_TASK.json`, `VOCR_TASK.md`, `CONTEXT_PACK.txt`, `scope.json`).
+- Cost tiers pick smaller models and lower effort where they suffice
+  (`cost_mode sparsam`).
+
+**Fewer calls and round trips**
+- Structured requests (`Goal: ... Scope: ...`) skip the clarification calls;
+  a `Tasks:` section even skips the planner.
+- Planner and reviewer answer in a CLI-enforced JSON schema - no "please
+  answer in JSON" retries.
 - Baseline checks run once per base commit, not per task.
-- Planner and reviewer answer with a CLI-enforced JSON schema.
-- Repo graph with BM25 ranking and symbol spans: workers get the relevant code
-  lines instead of searching the repo.
-- Project memory from accepted reviews.
-- Structured requests (`Goal: ... Scope: ...`) skip the clarification
-  calls; a `Tasks:` section even skips the planner.
-- Retries get only distilled error output.
 - Claim-disjoint tasks run in parallel.
 - Retries stop when a task burns more than `token_budget_factor` × the median
   worker tokens.
