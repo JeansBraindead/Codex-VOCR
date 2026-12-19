@@ -118,6 +118,11 @@ Wege, VOCR einzutragen:
    `/plugin marketplace add JeansBraindead/Codex-VOCR` und
    `/plugin install vocr@vocr`. Das Plugin braucht `vocr` im `PATH`.
 
+   **Entweder** `vocr hosts install` **oder** das Plugin, nicht beides, sonst
+   meldet die App zwei VOCR-Server. Auf macOS sehen Apps aus dem Dock
+   `~/.local/bin` oft nicht im `PATH`: dort ist `vocr hosts install` der
+   sichere Weg, weil er den absoluten Pfad einträgt.
+
 MCP-Tools: `vocr_init`, `vocr_vision`, `vocr_run`, `vocr_status`, `vocr_show`,
 `vocr_diff`, `vocr_promote`, `vocr_abort`, `vocr_log`, `vocr_context`
 (alle mit `repo_path`).
@@ -165,11 +170,35 @@ Promote merged lokal (`--no-ff`, kein Push), nur bei accepted Review, dessen
 geprüfter Commit exakt dem Branch-Kopf entspricht, und nur mit deiner
 Bestätigung. Hat sich die Basis bewegt, laufen die Checks nach dem Merge erneut.
 
+## Kostenstufe
+
+`vocr cost sparsam|default|max` – der Orchestrator wählt Modell und
+Denkaufwand pro Rolle (Planer, Worker, Reviewer):
+
+| Stufe | Verhalten |
+|---|---|
+| `sparsam` | günstiger Planer, mittlerer Worker und Reviewer; scheitert ein Versuch, geht der Retry eine Stufe hoch |
+| `default` | Standard der CLIs (ab Werk) |
+| `max` | stärkstes Modell, höchster Denkaufwand überall (was kost die Welt) |
+
+Eigene Vorgaben haben immer Vorrang: `vocr config worker_model sonnet`,
+`vocr config reviewer_effort high` usw. `vocr cost` und `vocr doctor` zeigen,
+was pro Rolle aktiv ist. Im Plugin: `vocr_run` mit `cost_mode`.
+
 ## Token-Sparer
 
 - Worker-Prompt ist für jeden Task und Retry byte-identisch (Prompt-Cache);
-  Auftrag und Kontext liegen als Dateien im Worktree (`.vocr/VOCR_TASK.json`,
+  Vertrag und Graph-Ausschnitt hängen dahinter (`prompt_mode inline`), die
+  Dateien im Worktree bleiben die Wahrheit (`.vocr/VOCR_TASK.json`,
   `VOCR_TASK.md`, `CONTEXT_PACK.txt`, `scope.json`).
+- Worker, Planer und Reviewer laufen isoliert: keine MCP-Server (auch nicht
+  VOCR selbst), nur die nötigen Tools.
+- Inkrementeller Wissensstand: Reviewtes gilt als fest. Retry-Worker bekommen
+  nur die Findings und die betroffenen Dateien; der Reviewer sieht beim
+  Re-Review nur seine offenen Findings und das Delta. Bevor ein inkrementelles
+  „accepted“ zählt, folgt ein vollständiges Abschluss-Review.
+- Baseline-Checks laufen einmal pro Basis-Commit, nicht pro Task.
+- Planer und Reviewer antworten mit CLI-erzwungenem JSON-Schema.
 - Repo-Graph mit BM25-Ranking und Symbol-Spans: Worker bekommen die relevanten
   Codezeilen statt das Repo zu durchsuchen.
 - Projekt-Memory aus akzeptierten Reviews.
@@ -201,8 +230,9 @@ Bestätigung. Hat sich die Basis bewegt, laufen die Checks nach dem Merge erneut
 | `codex_model` / `claude_model` | leer | Modell der jeweiligen CLI (sonst deren Standard) |
 | `claude_allow_bash` | `false` | Claude-Worker dürfen Bash nutzen |
 | `prompt_mode` | `inline` | `inline`: Vertrag + Graph-Slice hinter dem gecachten Worker-Prompt (spart Turns); `files`: Worker liest die Handoff-Dateien selbst |
-| `planner_model` / `reviewer_model` | leer | Modell pro Rolle (leer = Standard des Backends) |
-| `planner_effort` / `reviewer_effort` | leer | Denkaufwand pro Rolle (`low`/`medium`/`high`) |
+| `cost_mode` | `default` | Kostenstufe `sparsam` / `default` / `max` (siehe oben) |
+| `planner_model` / `worker_model` / `reviewer_model` | leer | Modell pro Rolle (leer = nach Kostenstufe) |
+| `planner_effort` / `worker_effort` / `reviewer_effort` | leer | Denkaufwand pro Rolle (`low`/`medium`/`high`/`xhigh`/`max`) |
 | `token_budget_factor` | `4.0` | Retries stoppen, wenn ein Task mehr als Faktor × Median-Token verbraucht (`0` = aus) |
 | `load_project_docs` | `true` | Worker lesen AGENTS.md/CLAUDE.md des Projekts |
 

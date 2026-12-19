@@ -229,8 +229,7 @@ def tool_vision(ctx: Ctx, args: dict) -> dict:
     dropped = list(plan.unconfirmed_checks)
     visionary.drop_checks(plan, dropped)  # plugin mode: only commands the user stated run
     guards.plan_waves(plan.tasks, context.tracked_files(ctx.paths))
-    for task in plan.tasks:
-        ctx.ledger.add_task(task)
+    plan.tasks = visionary.commit_plan(ctx, plan.tasks)
     return {
         "status": "planned",
         "vision_id": vision.id,

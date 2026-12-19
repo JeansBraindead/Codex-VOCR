@@ -44,6 +44,7 @@ def test_inline_prompt_preserves_cached_prefix_and_files_mode(repo: Path, monkey
     task = Ctx.load().ledger.task("T1")
     assert (Path(task.worktree) / ".vocr" / "VOCR_TASK.json").exists()
 
+    assert invoke("promote", "T1", "--yes").exit_code == 0  # overlapping open tasks wait for promote
     seen_prompts.clear()
     monkeypatch.setenv("VOCR_PROMPT_MODE", "files")
     assert invoke("vision", structured("Tasks: B @ src/**"), "--yes").exit_code == 0

@@ -23,6 +23,7 @@ VOCR-Gate, nicht du.
    mit seinen Antworten `vocr_vision` erneut aufrufen.
 4. Antwort `planned`: Plan zeigen (Tasks, Scope, Checks, `dropped_checks`).
    **Nur mit Zustimmung des Users** `vocr_run` aufrufen (nicht bei "nur planen").
+   Nennt der User eine Kostenstufe ("sparsam", "default", "max" / "was kost die Welt"), gib sie als `cost_mode` mit.
 5. Fortschritt: `vocr_status` mit `wait_seconds: 50` in einer Schleife (wartet auf Aenderungen), bei Bedarf `vocr_log`. Laeufe dauern
    Minuten bis Stunden; nicht hektisch pollen.
 6. Task `accepted`: Zusammenfassung von `vocr_diff` (gerne `stat: true` zuerst)

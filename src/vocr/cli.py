@@ -280,8 +280,10 @@ def _vision_flow(ctx: Ctx, transcript: str, known: Intake | None, *, yes: bool, 
         if not confirm(ctx, "Diese Befehle ausfuehren lassen?", yes=False, default=False):
             visionary.drop_checks(plan, plan.unconfirmed_checks)
             echo("Nicht bestaetigte Checks entfernt.", "yellow")
-    for task in plan.tasks:
-        ctx.ledger.add_task(task)
+    stored = visionary.commit_plan(ctx, plan.tasks)
+    waits = [f"{t.id} wartet auf {', '.join(d for d in t.depends_on if d not in {x.id for x in stored})}" for t in stored if any(d not in {x.id for x in stored} for d in t.depends_on)]
+    for line in waits:
+        echo(f"  {line} (ueberlappender offener Task, erst promoten)", "yellow")
 
     if not vision.intake.run_allowed():
         echo("Ausfuehrungsgrenze: nur planen. Starte die Worker spaeter mit `vocr run`.", "yellow")

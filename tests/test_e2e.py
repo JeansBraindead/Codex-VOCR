@@ -407,3 +407,23 @@ def test_mcp_init_and_auto_ready(tmp_path: Path) -> None:
     ok = call("vocr_init", create_git=True, initial_commit=True)
     assert not ok.get("isError"), ok
     assert json.loads(call("vocr_status")["content"][0]["text"])["tasks"] == []
+
+
+def test_new_vision_waits_for_overlapping_open_task(repo: Path) -> None:
+    assert invoke("vision", structured().replace("bis review", "nur planen"), "--yes").exit_code == 0
+    assert invoke("vision", structured().replace("bis review", "nur planen"), "--yes").exit_code == 0
+    ctx = Ctx.load()
+    first, second = ctx.ledger.tasks()
+    assert first.id != second.id
+    assert first.id in second.depends_on  # same scope: starts after the first is promoted
+
+
+def test_commit_plan_renumbers_taken_ids(repo: Path) -> None:
+    from vocr import visionary
+    from vocr.models import Task
+
+    ctx = Ctx.load()
+    ctx.ledger.add_task(Task(id="T1", vision_id="V", title="a", scope=["docs/**"]))
+    stored = visionary.commit_plan(ctx, [Task(id="T1", vision_id="V", title="b", scope=["src/**"]), Task(id="T2", vision_id="V", title="c", scope=["tests/**"], depends_on=["T1"])])
+    assert [t.id for t in stored] == ["T3", "T2"]
+    assert stored[1].depends_on == ["T3"]

@@ -54,7 +54,7 @@ DIFF_CAP = 60_000
 REVIEW_TIMEOUT = 1200
 RESOLVE_TIMEOUT = 300
 MAX_QUESTION_RESOLVE_ROUNDS = 1
-WARMUP_STAGGER = 2.0  # first worker warms the prompt cache, siblings start shortly after
+WARMUP_STAGGER = 8.0  # first worker's request reaches the API first, siblings hit its prompt cache
 _WORKER_RESULT_RE = re.compile(r"VOCR_RESULT\s*:?\s*", re.IGNORECASE)
 
 
@@ -273,14 +273,37 @@ def parallel_hint(ctx: Ctx, tasks: list[Task]) -> str:
         if all(not guards.claims_overlap(task.scope, other.scope, files) for other in disjoint):
             disjoint.append(task)
     later = len(ready) - len(disjoint)
+    measured = measured_speedup(ctx)
     suffix = f" {later} weitere ueberlappen im Scope und laufen danach." if later else ""
     if len(disjoint) == 1:
         return f"{len(ready)} Tasks bereit, Scopes ueberlappen: laufen nacheinander.{suffix}"
     workers = worker_count(ctx, len(disjoint))
+    gain = f"gemessen ~{measured[0]:.1f}x schneller ({measured[1]} Wellen)" if measured else "Heuristik, noch keine Messung"
     return (
         f"{len(disjoint)} Tasks konfliktfrei, laufen mit {workers} Worker(n) parallel "
-        f"(je Worker eigener Kontext => mehr Token gesamt).{suffix}"
+        f"({gain}; je Worker eigener Kontext => mehr Token gesamt).{suffix}"
     )
+
+
+def measured_speedup(ctx: Ctx) -> tuple[float, int] | None:
+    """Median of (sum of worker seconds of a wave / its wall time) over past
+    parallel waves; None until there are 3 measurements."""
+    seconds_by_task: dict[str, float] = {}
+    for event in ctx.ledger.usage_events():
+        if event.get("role") == "worker" and event.get("task_id"):
+            seconds_by_task[event["task_id"]] = seconds_by_task.get(event["task_id"], 0.0) + float(event.get("seconds") or 0)
+    ratios = []
+    for event in ctx.ledger.events():
+        if event.type != "wave_executed" or int(event.payload.get("workers") or 1) < 2:
+            continue
+        wall = float(event.payload.get("wall_seconds") or 0)
+        busy = sum(seconds_by_task.get(t, 0.0) for t in event.payload.get("tasks") or [])
+        if wall > 0 and busy > 0:
+            ratios.append(busy / wall)
+    if len(ratios) < 3:
+        return None
+    ratios.sort()
+    return max(1.0, ratios[len(ratios) // 2]), len(ratios)
 
 
 # --------------------------------------------------------------------------- dispatch
@@ -443,6 +466,31 @@ def environment_failure(review_result: Review, baseline: list[CheckResult]) -> s
     return ", ".join(f"`{c.command}`" for c in failed)
 
 
+_BASELINE_LOCK = threading.Lock()
+
+
+def cached_baseline(ctx: Ctx, task: Task, worktree: Path) -> list[CheckResult]:
+    """Checks on the untouched base, measured once per (base commit, command).
+    Tasks of one wave share a base, so a test suite runs once, not N times."""
+    assert task.base_ref
+    with _BASELINE_LOCK:
+        known: dict[str, CheckResult] = {}
+        for event in ctx.ledger.events():
+            if event.type == "baseline_recorded" and event.payload.get("base_ref") == task.base_ref:
+                result = CheckResult.model_validate(event.payload["result"])
+                known[result.command] = result
+        missing = [c for c in task.checks if c not in known]
+        if missing:
+            if gitops.head(worktree) != task.base_ref:
+                return [known[c] for c in task.checks if c in known]  # worktree already has work on it
+            for result in run_checks(missing, worktree, ctx.settings.check_timeout):
+                result = result.model_copy(update={"output": distill(result.output, 800)})
+                ctx.ledger.append("baseline_recorded", {"base_ref": task.base_ref, "result": result.model_dump(mode="json")})
+                known[result.command] = result
+            gitops.reset_clean(worktree)
+        return [known[c] for c in task.checks if c in known]
+
+
 def last_ai_review(ctx: Ctx, task_id: str) -> Review | None:
     """The reviewer's latest verdict on this task (any run), if it still stands open."""
     ai = [r for r in ctx.ledger.reviews(task_id) if r.reviewer]
@@ -484,11 +532,10 @@ def run_task(ctx: Ctx, task: Task) -> Task:
     last = ctx.ledger.last_review(task.id)
     feedback = feedback_from(last) if last and last.decision != Decision.accepted else []
     baseline: list[CheckResult] = []
-    if ctx.settings.baseline_checks and task.checks and task.attempts == 0:
-        baseline = run_checks(task.checks, worktree, ctx.settings.check_timeout)
-        gitops.reset_clean(worktree)
+    if ctx.settings.baseline_checks and task.checks:
+        baseline = cached_baseline(ctx, task, worktree)
         failing = [b.command for b in baseline if b.status != "passed"]
-        if failing:
+        if failing and task.attempts == 0:
             ctx.echo(f"{tag} Baseline: bereits rot vor Start: {', '.join(failing)}", color="yellow")
 
     backend = worker_backend(ctx.settings)
@@ -695,6 +742,7 @@ def run_many(ctx: Ctx, tasks: list[Task], workers: int | None = None) -> list[Ta
             if count == 1:
                 return [_safe_run(ctx, task) for task in tasks]
             results: list[Task] = []
+            wave_started = time.monotonic()
             with concurrent.futures.ThreadPoolExecutor(max_workers=count) as pool:
                 futures = []
                 for index, task in enumerate(tasks):
@@ -707,6 +755,10 @@ def run_many(ctx: Ctx, tasks: list[Task], workers: int | None = None) -> list[Ta
                 except BaseException:
                     backends.STOP.set()  # siblings stop their CLIs and start no new calls
                     raise
+            ctx.ledger.append(
+                "wave_executed",
+                {"workers": count, "tasks": [t.id for t in tasks], "wall_seconds": round(time.monotonic() - wave_started, 1)},
+            )
             return results
         finally:
             ctx.echo = original_echo
