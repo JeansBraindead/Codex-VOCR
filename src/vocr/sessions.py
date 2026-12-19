@@ -49,6 +49,7 @@ class SessionRecord(BaseModel):
     slice_files: list[str] = Field(default_factory=list)
     outside_slice: list[str] = Field(default_factory=list)
     text: str = ""
+    turns: int = 0  # model round trips (each resends the whole context)
     usage: Usage | None = None
 
 
@@ -83,6 +84,25 @@ def _relativize(raw: str, roots: list[Path]) -> str | None:
         except (ValueError, OSError):
             continue
     return None
+
+
+def count_turns(log: str) -> int:
+    """Claude: num_turns of the result event; Codex: completed tool items + 1."""
+    tools = 0
+    for line in reversed(log.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result" and isinstance(event.get("num_turns"), int):
+            return int(event["num_turns"])
+        item = event.get("item") if isinstance(event, dict) else None
+        if event.get("type") == "item.completed" and isinstance(item, dict) and item.get("type") in {"command_execution", "file_change", "mcp_tool_call"}:
+            tools += 1
+    return tools + 1 if tools else 0
 
 
 def extract_files(log: str, roots: list[Path]) -> tuple[list[str], list[str]]:
@@ -151,6 +171,7 @@ def record(
             slice_files=in_slice,
             outside_slice=outside,
             text=(result.text or "")[:TEXT_CAP],
+            turns=count_turns(result.log),
             usage=result.usage,
         )
         folder = sessions_dir(paths)

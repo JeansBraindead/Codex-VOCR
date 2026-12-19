@@ -488,14 +488,20 @@ def personalized_pagerank(
     return rank
 
 
+NARROW_SCOPE_FILES = 20
+
+
 def _scope_boosts(graph: RepoGraph, scope: list[str] | None, boosts: dict[str, float] | None) -> dict[str, float]:
     merged = dict(boosts or {})
     if scope:
         from vocr.guards import path_in_scope
 
-        for node in graph.nodes:
-            if path_in_scope(node.path, scope):
-                merged[node.path] = merged.get(node.path, 0.0) + 1.0
+        matched = [node.path for node in graph.nodes if path_in_scope(node.path, scope)]
+        # A narrow scope names the task's target files: pin them (they are what the
+        # worker edits). A broad scope (src/**) is only a mild preference.
+        bonus = 50.0 if len(matched) <= NARROW_SCOPE_FILES else 1.0
+        for path in matched:
+            merged[path] = merged.get(path, 0.0) + bonus
     return merged
 
 
@@ -511,8 +517,13 @@ def _rank_files(
     # A pure PPR lets a single-neighbour hub overtake the file the query is about;
     # counting the seed's own restart share once more keeps direct hits on top
     # while graph neighbours still beat weak lexical matches.
-    total = sum(seeds.values()) or 1.0
-    score = {path: value + (1 - PAGERANK_DAMPING) * seeds.get(path, 0.0) / total for path, value in rank.items()}
+    # Both terms normalised to their maximum: a direct hit (seed, incl. scope
+    # boost) always outranks a hub the graph merely points at; PageRank decides
+    # among neighbours. Unnormalised PPR let central files (models, cli) crowd
+    # out the very file a task is about.
+    max_seed = max(seeds.values(), default=0.0) or 1.0
+    max_rank = max(rank.values(), default=0.0) or 1.0
+    score = {path: 0.5 * value / max_rank + seeds.get(path, 0.0) / max_seed for path, value in rank.items()}
     ordered = sorted((path for path, v in score.items() if v > 0 and path in known), key=lambda p: (-score[p], p))
     return ordered, seeds, adj
 
