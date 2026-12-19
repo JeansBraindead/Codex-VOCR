@@ -22,7 +22,10 @@ from pydantic import BaseModel
 from vocr.config import VocrError
 from vocr.models import LedgerEvent, Review, Task, TaskStatus, Usage, Vision, utc_now
 
-_SECRET_RE = re.compile(r"\b(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})\b")
+_SECRET_RE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b"
+)
 _THREAD_LOCK = threading.RLock()
 _STALE_LOCK_SECONDS = 30.0
 
@@ -41,6 +44,18 @@ class Ledger:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock_path = path.with_suffix(".lock")
+        self._cache_stat: tuple[int, int, int, int] | None = None
+        self._cache_id: tuple[int, int] | None = None
+        self._cache_offset: int = 0
+        self._cache_tail: bytes = b""
+        self._cache_events: list[LedgerEvent] = []
+
+    def _reset_cache(self) -> None:
+        self._cache_stat = None
+        self._cache_id = None
+        self._cache_offset = 0
+        self._cache_tail = b""
+        self._cache_events = []
 
     # ------------------------------------------------------------------ io
 
@@ -77,22 +92,71 @@ class Ledger:
         with self._locked():
             with self.path.open("a", encoding="utf-8") as handle:
                 handle.write(line)
+                handle.flush()
+            self._cache_stat = None  # force cheap incremental stat check on next read
         return event
 
     def events(self) -> list[LedgerEvent]:
-        if not self.path.exists():
-            return []
-        events: list[LedgerEvent] = []
-        with self.path.open("r", encoding="utf-8") as handle:
-            for number, line in enumerate(handle, start=1):
-                if not line.strip():
-                    continue
-                try:
-                    events.append(LedgerEvent.model_validate_json(line))
-                except ValueError:
-                    # A torn last line (crash mid-write) must not brick the ledger.
-                    continue
-        return events
+        with _THREAD_LOCK:
+            try:
+                st = self.path.stat()
+            except FileNotFoundError:
+                self._reset_cache()
+                return []
+            stat_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+            if self._cache_stat == stat_key:
+                return list(self._cache_events)
+
+            file_id = (st.st_dev, st.st_ino)
+            incremental = (
+                self._cache_id == file_id
+                and self._cache_offset > 0
+                and st.st_size >= self._cache_offset
+            )
+            with self.path.open("rb") as handle:
+                if incremental and self._cache_tail:
+                    back = len(self._cache_tail)
+                    handle.seek(self._cache_offset - back)
+                    if handle.read(back) != self._cache_tail:
+                        incremental = False
+                if incremental:
+                    handle.seek(self._cache_offset)
+                    events = list(self._cache_events)
+                    offset = self._cache_offset
+                else:
+                    handle.seek(0)
+                    events = []
+                    offset = 0
+
+                trailing: list[LedgerEvent] = []
+                tail_bytes = self._cache_tail if incremental else b""
+                while True:
+                    raw = handle.readline()
+                    if not raw:
+                        break
+                    complete = raw.endswith(b"\n")
+                    text = raw.decode("utf-8", errors="replace").strip()
+                    if complete:
+                        offset += len(raw)
+                        tail_bytes = (tail_bytes + raw)[-16:]
+                    if not text:
+                        continue
+                    try:
+                        parsed = LedgerEvent.model_validate_json(text)
+                    except ValueError:
+                        # A torn last line (crash mid-write) must not brick the ledger.
+                        continue
+                    if complete:
+                        events.append(parsed)
+                    else:
+                        trailing.append(parsed)
+
+            self._cache_stat = stat_key if (not trailing and offset == st.st_size) else None
+            self._cache_id = file_id
+            self._cache_offset = offset
+            self._cache_tail = tail_bytes
+            self._cache_events = events
+            return list(events) + trailing
 
     # ------------------------------------------------------------------ views
 
@@ -162,6 +226,26 @@ class Ledger:
 
     def usage_events(self) -> list[dict]:
         return [e.payload for e in self.events() if e.type == "usage_recorded"]
+
+    def worker_reports(self, task_id: str | None = None) -> list[dict]:
+        reports = [e.payload for e in self.events() if e.type == "worker_reported"]
+        return [r for r in reports if task_id is None or r.get("task_id") == task_id]
+
+    def median_worker_tokens(self) -> float | None:
+        """Median total tokens per worker attempt across recorded worker runs (needs >= 2 samples)."""
+        import statistics
+
+        totals = []
+        for event in self.usage_events():
+            if event.get("role") != "worker":
+                continue
+            usage = event.get("usage") or {}
+            total = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+            if total > 0:
+                totals.append(total)
+        if len(totals) < 2:
+            return None
+        return float(statistics.median(totals))
 
     def open_clarification(self) -> dict | None:
         """Latest clarification that has not been followed by a vision."""

@@ -18,7 +18,14 @@ import time
 from pathlib import Path
 
 from vocr import context, gitops, guards, ui
-from vocr.backends import reviewer_backend, run_process, run_structured, worker_backend
+from vocr.backends import (
+    extract_json_object,
+    planner_backend,
+    reviewer_backend,
+    run_process,
+    run_structured,
+    worker_backend,
+)
 from vocr.config import VocrError
 from vocr.ctx import Ctx
 from vocr.memory import ProjectMemory
@@ -30,13 +37,25 @@ from vocr.models import (
     Task,
     TaskContract,
     TaskStatus,
+    WorkerReport,
+    WorkerStatus,
     short_id,
 )
-from vocr.prompts import WORKER_PROMPT, ReviewAnswer, review_prompt, task_markdown
+from vocr.prompts import (
+    QuestionResolveAnswer,
+    ReviewAnswer,
+    resolve_questions_prompt,
+    review_prompt,
+    task_markdown,
+    worker_prompt,
+)
 
 DIFF_CAP = 60_000
 REVIEW_TIMEOUT = 1200
+RESOLVE_TIMEOUT = 300
+MAX_QUESTION_RESOLVE_ROUNDS = 1
 WARMUP_STAGGER = 2.0  # first worker warms the prompt cache, siblings start shortly after
+_WORKER_RESULT_RE = re.compile(r"VOCR_RESULT\s*:?\s*", re.IGNORECASE)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -100,34 +119,128 @@ def contract_for(ctx: Ctx, task: Task, *, baseline: list[CheckResult], feedback:
     )
 
 
-def write_handoff(ctx: Ctx, task: Task, contract: TaskContract) -> None:
-    """Contract, scope policy and untrusted context are physically separate files."""
-    assert task.worktree
-    handoff = Path(task.worktree) / ".vocr"
-    handoff.mkdir(parents=True, exist_ok=True)
-    (handoff / "VOCR_TASK.json").write_text(contract.model_dump_json(indent=2), encoding="utf-8")
-    (handoff / "VOCR_TASK.md").write_text(task_markdown(task, contract.goal), encoding="utf-8")
-    scope = {
+def parse_worker_report(text: str) -> WorkerReport | None:
+    """Parse an optional structured VOCR_RESULT block from a worker's final message."""
+    if not text or not text.strip():
+        return None
+    matches = list(_WORKER_RESULT_RE.finditer(text))
+    candidates = [text[matches[-1].end() :]] if matches else [text]
+    for candidate in candidates:
+        raw = extract_json_object(candidate)
+        if not raw.lstrip().startswith("{"):
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        if not matches and data.get("status") not in {s.value for s in WorkerStatus}:
+            continue
+        try:
+            return WorkerReport.model_validate(data)
+        except ValueError:
+            continue
+    return None
+
+
+def scope_policy_for(task: Task) -> dict:
+    return {
         "task_id": task.id,
         "allowed_globs": task.scope,
         "denied": [".git/**", ".vocr/**", ".env", "secrets"],
         "note": "Changed files outside allowed_globs fail the VOCR scope gate.",
     }
+
+
+def write_handoff(ctx: Ctx, task: Task, contract: TaskContract) -> tuple[dict, str]:
+    """Contract, scope policy and untrusted context are physically separate files.
+    Returns (scope_policy, graph_slice) for optional inline prompting."""
+    assert task.worktree
+    handoff = Path(task.worktree) / ".vocr"
+    handoff.mkdir(parents=True, exist_ok=True)
+    (handoff / "VOCR_TASK.json").write_text(contract.model_dump_json(indent=2), encoding="utf-8")
+    (handoff / "VOCR_TASK.md").write_text(task_markdown(task, contract.goal), encoding="utf-8")
+    scope = scope_policy_for(task)
     (handoff / "scope.json").write_text(json.dumps(scope, indent=2), encoding="utf-8")
+    query = task.context_query or context.infer_query(task.title)
     memory_brief, boosts = "", None
     if ctx.settings.project_memory:
         memory = ProjectMemory(ctx.paths.memory)
-        memory_brief = memory.brief(task.context_query or task.title)
-        boosts = memory.file_boosts(task.context_query or task.title)
+        memory_brief = memory.brief(query)
+        boosts = memory.file_boosts(query)
     pack = context.build_context_pack(
         ctx.paths,
-        task.context_query or context.infer_query(task.title),
+        query,
         files=ctx.settings.context_files,
         span_tokens=ctx.settings.context_span_tokens,
         boosts=boosts,
         extra=memory_brief,
     )
     (handoff / "CONTEXT_PACK.txt").write_text(pack, encoding="utf-8")
+    graph_slice = context.build_graph_slice(
+        ctx.paths,
+        query,
+        scope=task.scope,
+        files=min(8, ctx.settings.context_files),
+        span_tokens=min(450, ctx.settings.context_span_tokens),
+        boosts=boosts,
+        extra=memory_brief,
+    )
+    return scope, graph_slice
+
+
+def resolve_worker_questions(
+    ctx: Ctx,
+    task: Task,
+    contract: TaskContract,
+    report: WorkerReport,
+    graph_slice: str,
+    worktree: Path,
+) -> tuple[list[str], list[str]]:
+    """Cross-check worker questions read-only against the repo and contract.
+
+    Returns (resolved_feedback_lines, remaining_questions). Questions without
+    concrete evidence or requiring user judgment always stay in remaining_questions.
+    """
+    questions = [q.strip() for q in report.questions if q.strip()]
+    if not questions:
+        return [], []
+    backend = planner_backend(ctx.settings)
+    if not backend.available():
+        return [], questions
+    prompt = resolve_questions_prompt(contract.model_dump_json(indent=1), questions, report.notes, graph_slice)
+    try:
+        answer = run_structured(
+            backend,
+            prompt,
+            QuestionResolveAnswer,
+            cwd=worktree,
+            timeout=RESOLVE_TIMEOUT,
+            on_result=ctx.record("resolve", task.id),
+        )
+    except VocrError:
+        return [], questions
+
+    resolved_by_q: dict[str, tuple[str, str]] = {}
+    remaining = [q.strip() for q in answer.remaining_questions if q.strip()]
+    for item in answer.answers:
+        q = item.question.strip()
+        if item.resolved and item.answer.strip() and item.evidence.strip():
+            resolved_by_q[q.casefold()] = (item.answer.strip(), item.evidence.strip())
+        elif q and all(q.casefold() != r.casefold() for r in remaining):
+            remaining.append(q)
+    for q in questions:
+        if q.casefold() not in resolved_by_q and all(q.casefold() != r.casefold() for r in remaining):
+            remaining.append(q)
+    if remaining:
+        return [], remaining
+    feedback_lines = [
+        f"Klaerung zu '{q}': {ans} (Beleg: {ev})"
+        for q in questions
+        for ans, ev in [resolved_by_q[q.casefold()]]
+    ]
+    return feedback_lines, []
 
 
 def worker_count(ctx: Ctx, ready: int, override: int | None = None) -> int:
@@ -187,6 +300,10 @@ def review(ctx: Ctx, task: Task, attempt: int, worker: BackendResult | None) -> 
     full_diff = gitops.diff(worktree, task.base_ref)
     gate += guards.scan_secrets(full_diff)
     reviewed_ref = gitops.head(worktree)
+    if changed:
+        leaks = guards.scan_with_gitleaks(worktree, f"{task.base_ref}..{reviewed_ref}")
+        if leaks:
+            gate += leaks
     checks = run_checks(task.checks, worktree, ctx.settings.check_timeout)
     gate += [f"Check {c.status}: `{c.command}`\n{distill(c.output, 800)}" for c in checks if c.status != "passed"]
     if gitops.head(worktree) != reviewed_ref:
@@ -273,33 +390,119 @@ def run_task(ctx: Ctx, task: Task) -> Task:
     backend = worker_backend(ctx.settings)
     max_attempts = ctx.settings.max_retries + 1
     result_review: Review | None = None
-    for _ in range(max_attempts):
+    task_tokens = 0
+    resolve_rounds = 0
+    resolved_question_sets: set[tuple[str, ...]] = set()
+    for attempt_index in range(max_attempts):
         attempt = task.attempts + 1
         task = ctx.ledger.update_task(task.id, attempts=attempt)
-        write_handoff(ctx, task, contract_for(ctx, task, baseline=baseline, feedback=feedback))
+        contract = contract_for(ctx, task, baseline=baseline, feedback=feedback)
+        scope_policy, graph_slice = write_handoff(ctx, task, contract)
+        prompt = worker_prompt(contract, scope_policy, graph_slice, mode=ctx.settings.prompt_mode)
         ctx.echo(f"{tag} Versuch {attempt}: {backend.name} arbeitet ...", color="cyan")
-        worker = _run_worker_with_heartbeat(ctx, backend, task, worktree)
+        worker = _run_worker_with_heartbeat(ctx, backend, task, worktree, prompt)
         ctx.ledger.record_usage(
             task_id=task.id, role="worker", backend=worker.backend, usage=worker.usage, seconds=worker.duration_seconds
         )
+        task_tokens += worker.usage.total
+        report = parse_worker_report(worker.text)
+        if report is not None:
+            ctx.ledger.append(
+                "worker_reported",
+                {"task_id": task.id, "attempt": attempt, **report.model_dump(mode="json")},
+            )
         gitops.commit_all(worktree, f"vocr: {task.id} {task.title} (Versuch {attempt})")
+        changed = gitops.changed_files(worktree, task.base_ref or "HEAD")
 
-        if not worker.ok and not gitops.changed_files(worktree, task.base_ref or "HEAD"):
+        if not worker.ok and not changed:
             result_review = Review(
                 task_id=task.id,
                 attempt=attempt,
                 decision=Decision.blocked,
                 summary=f"Worker ist fehlgeschlagen ohne Aenderungen (exit {worker.exit_code}).",
                 gate_issues=[distill(worker.log, 1200)],
+                questions=report.questions if report else [],
+            )
+            ctx.ledger.append("review_recorded", result_review)
+            break
+
+        if worker.ok and report is not None and report.status == WorkerStatus.blocked:
+            result_review = Review(
+                task_id=task.id,
+                attempt=attempt,
+                decision=Decision.blocked,
+                summary=report.summary or "Worker meldete blocked.",
+                changed_files=changed,
+                questions=report.questions,
+            )
+            ctx.ledger.append("review_recorded", result_review)
+            break
+
+        if worker.ok and report is not None and report.status == WorkerStatus.needs_info and not changed:
+            q_list = [q.strip() for q in report.questions if q.strip()]
+            q_key = tuple(q.casefold() for q in q_list)
+            can_resolve = (
+                bool(q_list)
+                and resolve_rounds < MAX_QUESTION_RESOLVE_ROUNDS
+                and q_key not in resolved_question_sets
+                and attempt_index + 1 < max_attempts
+            )
+            if can_resolve:
+                resolve_rounds += 1
+                resolved_question_sets.add(q_key)
+                ctx.echo(f"{tag} Pruefe {len(q_list)} Worker-Rueckfrage(n) selbststaendig ...", color="cyan")
+                resolved_lines, remaining = resolve_worker_questions(
+                    ctx, task, contract, report, graph_slice, worktree
+                )
+                if resolved_lines and not remaining:
+                    ctx.ledger.append(
+                        "questions_resolved",
+                        {"task_id": task.id, "attempt": attempt, "resolutions": resolved_lines},
+                    )
+                    feedback = list(feedback) + resolved_lines
+                    ctx.echo(f"{tag} Rueckfragen belegt beantwortet, neuer Versuch.", color="green")
+                    continue
+                questions_out = remaining or q_list
+                ctx.ledger.append(
+                    "questions_escalated",
+                    {"task_id": task.id, "attempt": attempt, "questions": questions_out},
+                )
+            else:
+                questions_out = q_list
+            summary = report.summary or "Worker braucht Klaerung vor der Umsetzung."
+            result_review = Review(
+                task_id=task.id,
+                attempt=attempt,
+                decision=Decision.blocked,
+                summary=summary,
+                questions=questions_out,
             )
             ctx.ledger.append("review_recorded", result_review)
             break
 
         ctx.echo(f"{tag} Pruefe Gates und Review ...", color="cyan")
         result_review = review(ctx, task, attempt, worker)
+        if report is not None and report.questions and result_review.decision != Decision.accepted:
+            result_review = result_review.model_copy(update={"questions": report.questions})
         ctx.ledger.append("review_recorded", result_review)
         if result_review.decision in {Decision.accepted, Decision.blocked}:
             break
+
+        factor = ctx.settings.token_budget_factor
+        if factor > 0 and attempt_index + 1 < max_attempts:
+            median = ctx.ledger.median_worker_tokens()
+            if median and median > 0 and task_tokens > factor * median:
+                limit = int(factor * median)
+                ctx.ledger.append(
+                    "budget_stopped",
+                    {"task_id": task.id, "attempt": attempt, "task_tokens": task_tokens, "limit": limit},
+                )
+                ctx.echo(
+                    f"{tag} Token-Budget erreicht ({task_tokens} > {limit} Token), weitere Retries gestoppt.",
+                    color="yellow",
+                )
+                break
+
         feedback = feedback_from(result_review)
         ctx.echo(f"{tag} needs_changes: {len(feedback)} Punkt(e), neuer Versuch.", color="yellow")
 
@@ -315,7 +518,7 @@ def run_task(ctx: Ctx, task: Task) -> Task:
     return task
 
 
-def _run_worker_with_heartbeat(ctx: Ctx, backend, task: Task, worktree: Path) -> BackendResult:
+def _run_worker_with_heartbeat(ctx: Ctx, backend, task: Task, worktree: Path, prompt: str) -> BackendResult:
     done = threading.Event()
     started = time.monotonic()
 
@@ -326,7 +529,7 @@ def _run_worker_with_heartbeat(ctx: Ctx, backend, task: Task, worktree: Path) ->
     if not ui.fancy():  # the spinner shows elapsed time in a real terminal
         threading.Thread(target=heartbeat, daemon=True).start()
     try:
-        return backend.run(WORKER_PROMPT, cwd=worktree, mode="write", timeout=ctx.settings.timeout)
+        return backend.run(prompt, cwd=worktree, mode="write", timeout=ctx.settings.timeout)
     finally:
         done.set()
 

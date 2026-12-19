@@ -300,16 +300,13 @@ def _in_degree(graph: RepoGraph) -> Counter[str]:
     return Counter(edge.target for edge in graph.edges)
 
 
-def build_context_pack(
-    paths: Paths,
+def _select_nodes(
+    graph: RepoGraph,
     query: str,
     *,
-    files: int = 12,
-    span_tokens: int = 900,
+    files: int,
     boosts: dict[str, float] | None = None,
-    extra: str = "",
-) -> str:
-    graph = _graph(paths)
+) -> tuple[dict[str, GraphNode], dict[str, str]]:
     by_path = {node.path: node for node in graph.nodes}
     docs = [(n.path, " ".join([n.path, n.summary, " ".join(n.imports), " ".join(n.symbols)])) for n in graph.nodes]
     ranked = [path for _, path in bm25_rank(query, docs, boosts)]
@@ -325,7 +322,18 @@ def build_context_pack(
         if len(selected) >= files:
             break
         selected.setdefault(path, "seed")
+    return by_path, selected
 
+
+def _format_pack(
+    root: Path,
+    by_path: dict[str, GraphNode],
+    selected: dict[str, str],
+    query: str,
+    *,
+    span_tokens: int,
+    extra: str = "",
+) -> str:
     lines = [HEADER, f"Query: {query}"]
     budget = max(0, span_tokens) * 4
     for path, marker in selected.items():
@@ -333,7 +341,7 @@ def build_context_pack(
         symbols = ", ".join(f"{s.name}@L{s.start}-{s.end}" for s in node.spans[:6]) or "no symbols"
         lines.append(f"- {path} ({marker}): {node.summary} ({symbols})")
         if marker == "seed" and budget > 0:
-            for code_line in _span_lines(paths.root, node):
+            for code_line in _span_lines(root, node):
                 if len(code_line) + 1 > budget:
                     budget = 0
                     break
@@ -344,6 +352,47 @@ def build_context_pack(
     if extra.strip():
         lines += ["", extra.strip()]
     return neutralize("\n".join(lines))
+
+
+def build_context_pack(
+    paths: Paths,
+    query: str,
+    *,
+    files: int = 12,
+    span_tokens: int = 900,
+    boosts: dict[str, float] | None = None,
+    extra: str = "",
+) -> str:
+    graph = _graph(paths)
+    by_path, selected = _select_nodes(graph, query, files=files, boosts=boosts)
+    return _format_pack(paths.root, by_path, selected, query, span_tokens=span_tokens, extra=extra)
+
+
+def build_graph_slice(
+    paths: Paths,
+    query: str,
+    *,
+    scope: list[str] | None = None,
+    files: int = 8,
+    span_tokens: int = 450,
+    boosts: dict[str, float] | None = None,
+    extra: str = "",
+) -> str:
+    """Compact, scope-aware graph slice for inline worker handoff and question checks.
+
+    Prioritizes files matching `scope` alongside BM25 query hits, adds 1-hop
+    import neighbours and trimmed symbol spans. Always untrusted data.
+    """
+    graph = _graph(paths)
+    merged_boosts = dict(boosts or {})
+    if scope:
+        from vocr.guards import path_in_scope
+
+        for node in graph.nodes:
+            if path_in_scope(node.path, scope):
+                merged_boosts[node.path] = merged_boosts.get(node.path, 0.0) + 1.0
+    by_path, selected = _select_nodes(graph, query, files=files, boosts=merged_boosts or None)
+    return _format_pack(paths.root, by_path, selected, query, span_tokens=span_tokens, extra=extra)
 
 
 def _span_lines(root: Path, node: GraphNode) -> list[str]:

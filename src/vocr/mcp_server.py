@@ -137,6 +137,11 @@ def _ctx(args: dict, default: Ctx | None) -> tuple[Ctx, list[str]]:
 
 def _task_view(ctx: Ctx, task) -> dict:
     last = ctx.ledger.last_review(task.id)
+    review_view = None
+    if last:
+        review_view = {"decision": last.decision.value, "summary": last.summary}
+        if last.questions:
+            review_view["questions"] = last.questions
     return {
         "id": task.id,
         "title": task.title,
@@ -145,7 +150,7 @@ def _task_view(ctx: Ctx, task) -> dict:
         "checks": task.checks,
         "depends_on": task.depends_on,
         "attempts": task.attempts,
-        "last_review": None if not last else {"decision": last.decision.value, "summary": last.summary},
+        "last_review": review_view,
     }
 
 

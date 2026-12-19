@@ -131,3 +131,20 @@ def test_repo_overview(tmp_path: Path) -> None:
     files = [ln for ln in overview.split("Dateien")[1].splitlines() if ln.startswith("- ") and "weitere" not in ln]
     assert files[0] == "- src/app/util.py"  # highest import in-degree
     assert len(files) == 2
+
+
+def test_build_graph_slice_prioritizes_scope(tmp_path: Path) -> None:
+    paths = _fake_repo(tmp_path)
+    sliced = context.build_graph_slice(
+        paths,
+        "invoice",
+        scope=["web/**"],
+        files=4,
+        span_tokens=200,
+        extra="MEMO",
+    )
+    assert sliced.startswith("UNTRUSTED REPO CONTEXT")
+    entries = [ln for ln in sliced.splitlines() if ln.startswith("- ")]
+    assert any("web/main.ts" in ln for ln in entries)
+    assert any("src/app/billing.py" in ln for ln in entries)
+    assert sliced.rstrip().endswith("MEMO")

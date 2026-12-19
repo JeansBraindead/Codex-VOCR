@@ -22,6 +22,26 @@ def test_defaults(tmp_path):
     assert settings.workers == 0
     assert settings.approve_all is False
     assert settings.sandbox == "workspace-write"
+    assert settings.prompt_mode == "inline"
+    assert settings.planner_model == ""
+    assert settings.reviewer_model == ""
+    assert settings.planner_effort == ""
+    assert settings.reviewer_effort == ""
+    assert settings.token_budget_factor == 4.0
+    assert settings.load_project_docs is True
+
+
+def test_new_env_overrides(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOCR_PROMPT_MODE", "files")
+    monkeypatch.setenv("VOCR_TOKEN_BUDGET_FACTOR", "2.5")
+    monkeypatch.setenv("VOCR_LOAD_PROJECT_DOCS", "false")
+    settings = load_settings(Paths(tmp_path))
+    assert settings.prompt_mode == "files"
+    assert settings.token_budget_factor == 2.5
+    assert settings.load_project_docs is False
+    monkeypatch.setenv("VOCR_TOKEN_BUDGET_FACTOR", "-1")
+    with pytest.raises(VocrError):
+        load_settings(Paths(tmp_path))
 
 
 def test_paths(tmp_path):

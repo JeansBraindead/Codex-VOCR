@@ -117,6 +117,8 @@ def _doctor(ctx: Ctx) -> None:
             echo(f"  [{'!' if role else '-'}] {name} nicht gefunden{role}", "yellow" if role else None)
             ok = ok and not role
     echo(f"  Reviewer: {reviewer_backend(ctx.settings).name} | Sandbox: {ctx.settings.sandbox}")
+    gitleaks = shutil.which("gitleaks")
+    echo(f"  [{'ok' if gitleaks else '-'}] gitleaks {'gefunden: ' + gitleaks if gitleaks else 'nicht gefunden (optional)'}", "green" if gitleaks else None)
     if ctx.settings.provider == "codex":
         echo("  Tipp: Login einmalig mit `codex login` (ChatGPT-Konto).")
     if os.name == "nt":
@@ -387,6 +389,8 @@ def show(task_id: str) -> None:
     echo(f"  {last.summary}")
     for issue in last.gate_issues:
         echo(f"  [gate] {issue}", "yellow")
+    for question in last.questions:
+        echo(f"  [frage] {question}", "yellow")
     for finding in last.findings:
         where = f"{finding.path}:{finding.line or ''}" if finding.path else ""
         echo(f"  [{finding.severity}] {where} {finding.body}")

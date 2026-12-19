@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass, field
 
 from vocr import context, guards
-from vocr.backends import run_structured, worker_backend
+from vocr.backends import planner_backend, run_structured, worker_backend
 from vocr.config import VocrError
 from vocr.ctx import Ctx
 from vocr.models import INTAKE_TOPICS, Intake, Question, Task, Vision
@@ -93,7 +93,7 @@ def clarify(ctx: Ctx, transcript: str, known: Intake | None = None, *, use_model
     intake = (known or Intake()).merged(parse_intake(transcript))
     if not intake.missing():
         return Clarification(intake=intake)
-    backend = worker_backend(ctx.settings)
+    backend = planner_backend(ctx.settings)
     if not use_model or not backend.available():
         return Clarification(intake=intake, questions=topic_questions(intake))
     prompt = intake_prompt(transcript, intake, context.repo_overview(ctx.paths, limit=40))
@@ -213,7 +213,7 @@ def plan_with_model(ctx: Ctx, vision: Vision) -> Plan:
     )
     prompt = plan_prompt(vision.intake, vision.request, context.repo_overview(ctx.paths), pack)
     answer = run_structured(
-        worker_backend(ctx.settings),
+        planner_backend(ctx.settings),
         prompt,
         PlanAnswer,
         cwd=ctx.paths.root,

@@ -112,3 +112,36 @@ def test_thread_safety(tmp_path):
         json.loads(line)
     assert len(ledger.events()) == 400
     assert not ledger.lock_path.exists()
+
+
+def test_cache_incremental_and_reset(tmp_path):
+    ledger = make_ledger(tmp_path)
+    ledger.add_task(make_task("T1"))
+    assert [t.id for t in ledger.tasks()] == ["T1"]
+    assert [t.id for t in ledger.tasks()] == ["T1"]
+    # Incomplete JSON without trailing newline must be picked up once completed.
+    raw = json.dumps({"id": "E-tail", "type": "note", "payload": {"k": "v"}})
+    with ledger.path.open("a", encoding="utf-8") as handle:
+        handle.write(raw[:20])
+    assert len(ledger.events()) == 1
+    with ledger.path.open("a", encoding="utf-8") as handle:
+        handle.write(raw[20:] + "\n")
+    assert any(e.id == "E-tail" for e in ledger.events())
+    # Truncation/rewrite resets cache cleanly.
+    ledger.path.write_text("", encoding="utf-8")
+    assert ledger.events() == []
+
+
+def test_redaction_extended_and_median_tokens(tmp_path):
+    ledger = make_ledger(tmp_path)
+    gh_pat = "github_pat_" + "a1B2c3D4e5F6g7H8i9J0kLmN"
+    slack = "xoxb-" + "1234567890-abcdefghij"
+    assert redact(f"{gh_pat} {slack} -----BEGIN RSA PRIVATE KEY-----") == "[REDACTED] [REDACTED] [REDACTED]"
+    assert ledger.median_worker_tokens() is None
+    from vocr.models import Usage
+
+    ledger.record_usage(task_id="T1", role="worker", backend="codex", usage=Usage(input_tokens=100, output_tokens=20), seconds=1.0)
+    assert ledger.median_worker_tokens() is None
+    ledger.record_usage(task_id="T2", role="worker", backend="codex", usage=Usage(input_tokens=200, output_tokens=40), seconds=1.0)
+    ledger.record_usage(task_id="T2", role="review", backend="codex", usage=Usage(input_tokens=9000, output_tokens=0), seconds=1.0)
+    assert ledger.median_worker_tokens() == 180.0

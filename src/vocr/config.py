@@ -34,6 +34,13 @@ class Settings(BaseModel):
     context_span_tokens: int = Field(default=900, ge=0)
     codex_command: str = ""  # explicit path to the codex binary (default: PATH lookup)
     claude_command: str = ""
+    prompt_mode: Literal["inline", "files"] = "inline"  # inline = contract + graph slice appended after the cached prefix
+    planner_model: str = ""  # empty = backend default; also used by the question resolver
+    reviewer_model: str = ""
+    planner_effort: str = ""  # "", low, medium, high (codex reasoning effort / claude --effort)
+    reviewer_effort: str = ""
+    token_budget_factor: float = Field(default=4.0, ge=0)  # stop retries above factor x median worker tokens; 0 = off
+    load_project_docs: bool = True  # let workers read the repo's AGENTS.md/CLAUDE.md conventions
     codex_model: str = ""
     claude_model: str = ""
     claude_allow_bash: bool = False
@@ -81,6 +88,8 @@ def _coerce(raw: str, key: str) -> object:
         return raw.strip().lower() in {"1", "true", "yes", "on", "ja"}
     if annotation is int:
         return int(raw)
+    if annotation is float:
+        return float(raw)
     return raw.strip()
 
 

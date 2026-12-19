@@ -324,9 +324,24 @@ def scan_with_gitleaks(repo_dir: Path, log_opts: str | None = None) -> list[str]
         report = Path(tmp) / "report.json"
         cmd = [exe, "detect", "--no-banner", "--redact", "--exit-code", "1", "--source", str(repo_dir),
                "--report-format", "json", "--report-path", str(report)]
-        cmd += ["--log-opts", log_opts] if log_opts else ["--no-git"]
+        if log_opts:
+            if log_opts.startswith("-"):
+                return ["gitleaks: ungueltige log_opts"]
+            cmd.append(f"--log-opts={log_opts}")
+        else:
+            cmd.append("--no-git")
         try:
-            result = subprocess.run(cmd, cwd=repo_dir, capture_output=True, text=True, timeout=120, check=False)
+            result = subprocess.run(
+                cmd,
+                cwd=repo_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
         except subprocess.TimeoutExpired:
             return ["gitleaks: Zeitlimit (120s) ueberschritten, bitte manuell pruefen"]
         except OSError as exc:
@@ -337,6 +352,8 @@ def scan_with_gitleaks(repo_dir: Path, log_opts: str | None = None) -> list[str]
             findings = json.loads(report.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return [f"gitleaks fehlgeschlagen (Exit-Code {result.returncode}), bitte manuell pruefen"]
+    if not isinstance(findings, list):
+        return [f"gitleaks lieferte unerwartetes JSON-Format (Exit-Code {result.returncode}), bitte manuell pruefen"]
     issues = [
         f"Moegliches Secret (gitleaks:{item.get('RuleID', '?')}) in {item.get('File', '?')}:{item.get('StartLine', '?')}"
         for item in findings if isinstance(item, dict)

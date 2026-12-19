@@ -56,7 +56,15 @@ class Backend(Protocol):
 
 def _kill_tree(proc: subprocess.Popen) -> None:
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            proc.kill()
     else:
         import signal
 
@@ -102,7 +110,7 @@ def run_process(
             assert proc.stdin is not None
             proc.stdin.write(stdin_text)
             proc.stdin.close()
-        except (BrokenPipeError, OSError):
+        except (BrokenPipeError, OSError, ValueError):
             pass
 
     threading.Thread(target=feed, daemon=True).start()
@@ -121,10 +129,15 @@ def run_process(
             for line in proc.stdout:
                 line = line.rstrip("\n")
                 if size < LOG_CAP:
-                    lines.append(line)
-                    size += len(line) + 1
+                    remaining = LOG_CAP - size
+                    clipped = line if len(line) + 1 <= remaining else line[:remaining]
+                    lines.append(clipped)
+                    size += len(clipped) + 1
                 if on_line:
-                    on_line(line)
+                    try:
+                        on_line(line)
+                    except Exception:  # noqa: BLE001 - never stall stdout drain on callback error
+                        pass
         except (OSError, ValueError):
             pass
 
@@ -230,12 +243,18 @@ def parse_codex_output(raw: str) -> tuple[str, Usage | None]:
     return final_text, usage
 
 
+def _supports_config_flag(help_text: str) -> bool:
+    return bool(re.search(r"(?<!\w)(?:-c|--config)(?!\w)", help_text))
+
+
 class CodexBackend:
     name = "codex"
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.executable = shutil.which(settings.codex_command or "codex")
+        self.model_override: str | None = None
+        self.effort_override: str | None = None
 
     def available(self) -> bool:
         return self.executable is not None
@@ -249,14 +268,21 @@ class CodexBackend:
         else:
             command += ["--sandbox", "workspace-write" if mode == "write" else "read-only"]
         command += ["--cd", str(cwd), "--skip-git-repo-check"]
+        if _supports_config_flag(help_text):
+            # Disable MCP servers selectively (no --ignore-user-config) to avoid
+            # loading VOCR's own MCP server and keep user auth/config intact.
+            command += ["-c", "mcp_servers={}"]
+            if self.effort_override:
+                command += ["-c", f"model_reasoning_effort={self.effort_override}"]
         if "--color" in help_text:
             command += ["--color", "never"]
         if "--json" in help_text:
             command.append("--json")
         if "--output-last-message" in help_text:
             command += ["--output-last-message", str(last_message)]
-        if self.settings.codex_model:
-            command += ["--model", self.settings.codex_model]
+        model = self.model_override or self.settings.codex_model
+        if model:
+            command += ["--model", model]
         command.append("-")  # prompt from stdin
         return command
 
@@ -296,22 +322,45 @@ class ClaudeBackend:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.executable = shutil.which(settings.claude_command or "claude")
+        self.model_override: str | None = None
+        self.effort_override: str | None = None
 
     def available(self) -> bool:
         return self.executable is not None
 
     def build_command(self, mode: Mode) -> list[str]:
         assert self.executable
-        command = [self.executable, "-p", "--output-format", "json"]
+        command = [
+            self.executable,
+            "-p",
+            "--output-format",
+            "json",
+            # Isolate from user/project MCP servers (prevents VOCR MCP recursion
+            # and avoids sending unused MCP schemas on every turn).
+            "--strict-mcp-config",
+            "--no-session-persistence",
+        ]
+        if not self.settings.load_project_docs:
+            command += ["--setting-sources", ""]
         if mode == "write":
             tools = self.WRITE_TOOLS + (",Bash" if self.settings.claude_allow_bash else "")
-            command += ["--permission-mode", "acceptEdits", "--allowedTools", tools]
+            command += ["--permission-mode", "acceptEdits", "--tools", tools, "--allowedTools", tools]
             if not self.settings.claude_allow_bash:
                 command += ["--disallowedTools", "Bash"]
         else:
-            command += ["--allowedTools", self.READ_TOOLS, "--disallowedTools", "Edit,Write,MultiEdit,Bash,NotebookEdit"]
-        if self.settings.claude_model:
-            command += ["--model", self.settings.claude_model]
+            command += [
+                "--tools",
+                self.READ_TOOLS,
+                "--allowedTools",
+                self.READ_TOOLS,
+                "--disallowedTools",
+                "Edit,Write,MultiEdit,Bash,NotebookEdit",
+            ]
+        model = self.model_override or self.settings.claude_model
+        if model:
+            command += ["--model", model]
+        if self.effort_override:
+            command += ["--effort", self.effort_override]
         return command
 
     def run(self, prompt: str, *, cwd: Path, mode: Mode, timeout: int, on_line: LineCallback | None = None) -> BackendResult:
@@ -335,16 +384,34 @@ class ClaudeBackend:
 
 
 def parse_claude_output(raw: str) -> tuple[str, Usage | None, bool]:
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start < 0 or end <= start:
-        return raw.strip(), None, False
-    try:
-        data = json.loads(raw[start : end + 1])
-    except json.JSONDecodeError:
-        return raw.strip(), None, False
-    if not isinstance(data, dict):
-        return raw.strip(), None, False
+    data: dict | None = None
+    # Prefer a standalone JSON result line from the tail so stray log lines
+    # containing braces before/after the JSON output cannot break parsing.
+    for line in reversed(raw.splitlines()):
+        stripped = line.strip()
+        if not (stripped.startswith("{") and stripped.endswith("}")):
+            continue
+        try:
+            candidate = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(candidate, dict) and (
+            candidate.get("type") == "result" or "result" in candidate or "usage" in candidate
+        ):
+            data = candidate
+            break
+    if data is None:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start < 0 or end <= start:
+            return raw.strip(), None, False
+        try:
+            candidate = json.loads(raw[start : end + 1])
+        except json.JSONDecodeError:
+            return raw.strip(), None, False
+        if not isinstance(candidate, dict):
+            return raw.strip(), None, False
+        data = candidate
     usage_data = data.get("usage") or {}
     usage = Usage(
         input_tokens=int(usage_data.get("input_tokens") or 0)
@@ -369,21 +436,37 @@ def get_backend(name: str, settings: Settings) -> Backend:
         raise VocrError(f"Unbekanntes Backend '{name}'.") from exc
 
 
+def _apply_role(backend: Backend, *, model: str = "", effort: str = "") -> Backend:
+    if model.strip() and hasattr(backend, "model_override"):
+        backend.model_override = model.strip()  # type: ignore[attr-defined]
+    if effort.strip() and hasattr(backend, "effort_override"):
+        backend.effort_override = effort.strip()  # type: ignore[attr-defined]
+    return backend
+
+
 def worker_backend(settings: Settings) -> Backend:
     return get_backend(settings.provider, settings)
+
+
+def planner_backend(settings: Settings) -> Backend:
+    """Planner / question-resolver backend (defaults to worker provider/model)."""
+    return _apply_role(
+        get_backend(settings.provider, settings),
+        model=settings.planner_model,
+        effort=settings.planner_effort,
+    )
 
 
 def reviewer_backend(settings: Settings) -> Backend:
     """`auto` picks the other provider when it is installed (independent
     second opinion), else falls back to the worker provider."""
     if settings.reviewer != "auto":
-        return get_backend(settings.reviewer, settings)
-    other = "claude" if settings.provider == "codex" else "codex"
-    if other in BACKENDS:
-        candidate = get_backend(other, settings)
-        if candidate.available():
-            return candidate
-    return worker_backend(settings)
+        backend = get_backend(settings.reviewer, settings)
+    else:
+        other = "claude" if settings.provider == "codex" else "codex"
+        candidate = get_backend(other, settings) if other in BACKENDS else None
+        backend = candidate if candidate is not None and candidate.available() else worker_backend(settings)
+    return _apply_role(backend, model=settings.reviewer_model, effort=settings.reviewer_effort)
 
 
 # --------------------------------------------------------------------------- structured output
