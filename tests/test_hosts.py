@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import vocr
 import json
 import subprocess
 import tomllib
@@ -269,7 +270,7 @@ def test_plugin_manifests_are_consistent():
     ]
     data = {f: json.loads((ROOT / f).read_text(encoding="utf-8")) for f in files}
     for f in files[:3]:
-        assert data[f]["name"] == "vocr" and data[f]["version"] == "0.2.0"
+        assert data[f]["name"] == "vocr" and data[f]["version"] == vocr.__version__
     for f in ("plugin/vocr/.mcp.json", "plugin/vocr/mcp.json"):
         assert data[f]["mcpServers"]["vocr"]["args"] == ["serve-mcp"]
 
