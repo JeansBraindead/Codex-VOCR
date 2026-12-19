@@ -1,1 +1,0 @@
-"""Local message bus package."""

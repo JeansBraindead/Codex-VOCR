@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "vocr": {
+      "command": "vocr",
+      "args": ["serve-mcp"]
+    }
+  }
+}

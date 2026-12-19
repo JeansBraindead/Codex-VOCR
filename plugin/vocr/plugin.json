@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "vocr",
+  "version": "0.2.0",
+  "description": "VOCR: Vision / Organize / Code / Review. Klaert Ziele, plant Tasks, laesst Codex/Claude-Worker in Git-Worktrees arbeiten und uebernimmt nur reviewte Aenderungen.",
+  "repository": "https://github.com/JeansBraindead/Codex-VOCR",
+  "license": "MIT",
+  "extensions": {
+    "com.openai.interface": {
+      "displayName": "VOCR",
+      "shortDescription": "Vision / Organize / Code / Review mit Gates und Worktrees",
+      "longDescription": "VOCR macht aus einem Auftrag einen geprueften Merge: Der Agent klaert sechs Punkte (Ziel, Arbeitsbereich, Akzeptanzkriterien, Verifikation, Nicht-Ziele, Ausfuehrungsgrenzen), VOCR plant, Codex- oder Claude-Worker arbeiten isoliert in Git-Worktrees, harte Gates (Scope, Secrets, Checks) und ein KI-Review entscheiden, und uebernommen wird nur nach deiner Zustimmung. Benoetigt die lokal installierte `vocr`-CLI.",
+      "developerName": "JeansBraindead",
+      "category": "Coding",
+      "capabilities": ["Read", "Write"],
+      "defaultPrompt": [
+        "Setze mit VOCR in diesem Repo um: ...",
+        "Zeig mir den VOCR-Status in diesem Projekt.",
+        "Plane mit VOCR, aber starte noch keine Worker: ..."
+      ]
+    }
+  }
+}

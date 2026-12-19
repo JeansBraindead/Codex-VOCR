@@ -1,0 +1,13 @@
+{
+  "name": "vocr",
+  "owner": {
+    "name": "JeansBraindead"
+  },
+  "plugins": [
+    {
+      "name": "vocr",
+      "source": "./plugin/vocr",
+      "description": "VOCR: Vision / Organize / Code / Review - gepruefte Aenderungen ueber Worker in Git-Worktrees."
+    }
+  ]
+}

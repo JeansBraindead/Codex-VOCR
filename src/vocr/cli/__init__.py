@@ -1,1 +1,0 @@
-"""VOCR CLI package."""

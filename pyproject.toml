@@ -4,20 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vocr"
-version = "0.1.0"
-description = "VOCR: a local Vision / Organize / Code / Review orchestrator MVP."
+version = "0.2.0"
+description = "VOCR: Vision / Organize / Code / Review - a shell-first orchestrator for Codex (and Claude) workers."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "openai-agents>=0.3.0",
     "pydantic>=2.7",
-    "python-dotenv>=1.0",
-    "rich>=13.7",
     "typer>=0.12",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
 [project.scripts]
-vocr = "vocr.main:main"
+vocr = "vocr.cli:main"
 
 [project.urls]
 Repository = "https://github.com/JeansBraindead/Codex-VOCR"
@@ -26,5 +26,8 @@ Repository = "https://github.com/JeansBraindead/Codex-VOCR"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-dir]
-"" = "src"
+[tool.setuptools.package-data]
+vocr = ["skill/*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

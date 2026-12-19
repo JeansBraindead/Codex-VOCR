@@ -1,2 +1,0 @@
-"""Deterministic VOCR beta harness."""
-
