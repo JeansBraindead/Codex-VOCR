@@ -4,10 +4,8 @@
 Files/areas touched. Note anything adjacent you deliberately left alone.
 
 ## Verification
-- [ ] `python -m compileall src tests`
-- [ ] `PYTHONPATH=src python -m unittest discover -s tests`
-- [ ] `vocr eval-golden`
-- [ ] Manual steps (installer, normal-mode UI, or gate pipeline changes — see `docs/BETA_TESTING.md`):
+- [ ] `python -m pytest -q`
+- [ ] Manual steps (installer, plugin/MCP, or gate pipeline changes):
 
 ## Does this touch a safety gate?
 (scope guard / secret scanner / review / promote / worktree isolation / none)

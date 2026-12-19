@@ -1,306 +1,222 @@
 # VOCR
 
-VOCR ist ein lokaler Python-MVP fuer **Vision / Organize / Code / Review**.
-Der normale Einstieg ist der gefuehrte **Normalmode**: VOCR klaert ein Ziel,
-plant reviewbare Tasks, nutzt Scope-Claims fuer sichere Parallelitaet, bereitet
-isolierte Worktrees vor und promotet Aenderungen erst nach akzeptiertem Review.
+**Vision / Organize / Code / Review**: aus einem Auftrag wird ein geprüfter,
+lokaler Merge. VOCR klärt zuerst, *was* du willst, plant kleine Tasks, lässt
+Codex- (Standard) oder Claude-Worker isoliert in Git-Worktrees arbeiten,
+prüft mit harten Gates plus KI-Review und übernimmt nur, was du freigibst.
 
-VOCR ist architektonisch von [VOIT](https://github.com/yesitsfebreeze/voit)
-inspiriert, ist aber eine eigenstaendige Python/Codex-Umsetzung. Es ist kein
-Fork und enthaelt keinen vendored VOIT-Code.
+- Eine Python-CLI, kein GUI, keine API-Keys in VOCR (Login macht die Model-CLI).
+- Zwei Eingänge auf denselben Kern: **Shell** (`vocr ...`) und **Plugin/MCP**
+  für die Codex App, Codex CLI, Claude Code und Claude Desktop.
+- Inspiriert von [VOIT](https://github.com/yesitsfebreeze/voit); eigenständige
+  Umsetzung, kein VOIT-Code übernommen.
 
-## Quickstart
+## Installation (ein Befehl)
 
-Windows:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install-vocr.ps1 -Tests -NoStart
-.\start-vocr.ps1
-```
-
-Der Installer legt `.venv` an, installiert VOCR editable, bootstrapped das Repo
-und schreibt die Windows-Startskripte. Fehlendes Git oder Python 3.11+ wird
-erkannt; wenn `winget` verfuegbar ist, fragt der Installer nach und kann die
-Voraussetzungen automatisch installieren.
-
-Unbeaufsichtigtes Setup:
+Windows (PowerShell):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install-vocr.ps1 -Tests -NoStart -AutoYes
+irm https://raw.githubusercontent.com/JeansBraindead/Codex-VOCR/main/install.ps1 | iex
 ```
 
-Manueller Fallback:
+macOS / Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JeansBraindead/Codex-VOCR/main/install.sh | sh
+```
+
+Der Installer prüft Git, installiert bei Bedarf [uv](https://docs.astral.sh/uv/),
+installiert VOCR als Tool (`uv tool install`, Python 3.12 wird bei Bedarf
+mitgebracht), bietet die Codex CLI an und trägt VOCR mit `vocr hosts install`
+bei Codex / Claude ein. Ohne Rückfragen: `VOCR_YES=1`. Anderer Branch/Tag:
+`VOCR_REF=<ref>`. Aus einem Checkout: `powershell -ExecutionPolicy Bypass -File .\install.ps1`
+bzw. `sh install.sh`.
+
+Danach einmalig: `codex login` (ChatGPT-Konto). Für Claude als Option:
+Claude Code installieren und `claude` einmal starten/anmelden.
+
+## An Freunde weitergeben
+
+Voraussetzungen beim Empfänger: **Git** und eine Model-CLI, also
+**Codex CLI + `codex login`** (Standard) **oder Claude Code** (angemeldet).
+Python ist nicht nötig, das bringt uv mit.
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -e .
-vocr bootstrap --write-scripts --tests
-vocr start
+# Windows
+irm https://raw.githubusercontent.com/JeansBraindead/Codex-VOCR/main/install.ps1 | iex
 ```
 
-Details: [docs/INSTALLATION.md](docs/INSTALLATION.md)
-
-## Normalmode
-
-```powershell
-vocr start
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/JeansBraindead/Codex-VOCR/main/install.sh | sh
 ```
 
-`vocr start` oeffnet die lokale Normalmode-Oberflaeche. Falls kein Fenster
-moeglich ist:
+Der Installer kann gefahrlos erneut laufen und endet mit einer Zusammenfassung,
+was geklappt hat und was fehlt.
 
-```powershell
-vocr start --console
+- Aktualisieren: `vocr update`
+- Deinstallieren: `vocr hosts remove`, dann `uv tool uninstall vocr`
+
+## Quickstart (Shell)
+
+```sh
+cd mein-projekt
+vocr init                         # Config, Git-Exclude, Repo-Graph, Doctor
+vocr vision "Füge einen --json Schalter zu cli.py hinzu"
 ```
 
-Login und Keys werden nicht beim Programmstart erzwungen. Nutze im Normalmode
-`Optionen`:
+Der Visionär fragt nach, bis sechs Punkte in deinen Worten feststehen:
+**Ziel, Arbeitsbereich, Akzeptanzkriterien, Verifikation, Nicht-Ziele,
+Ausführungsgrenzen**. Dann plant er, zeigt den Plan und startet nach deiner
+Bestätigung die Worker.
 
-- `ChatGPT/Codex Login oeffnen`
-- `ChatGPT/Codex Login-Status aktualisieren`
-- `Codex/OpenAI API-Key setzen` fuer Expert-Setups
-- `LM Studio API-Key setzen`
-- `LM Studio Erreichbarkeit pruefen`
+Strukturiert geht es ohne einen einzigen Modell-Aufruf für die Klärung:
 
-LM-Studio-Keys werden aus der Repo-`.env` gelesen und sollen bei Patches nicht
-ueberschrieben werden.
-
-Riskantere Session ohne einzelne interne Worker-Permission-Nachfragen:
-
-```powershell
-vocr start --dangerously-skip-permissions
+```sh
+vocr vision "Ziel: --json Ausgabe für status. Arbeitsbereich: src/cli.py, tests/
+Akzeptanzkriterien: vocr status --json gibt gültiges JSON aus.
+Verifikation: python -m pytest -q
+Nicht-Ziele: keine neuen Abhängigkeiten. Ausführungsgrenzen: bis review"
 ```
 
-Das gilt nur fuer diese Session. Review, ScopeGuard, Secret-Scan und Promote
-bleiben aktiv; es ist kein Auto-Merge.
+| Befehl | Zweck |
+|---|---|
+| `vocr vision "..."` | Einstieg: klären, planen, Worker bis Review |
+| `vocr answer "..."` | offene Rückfragen beantworten (nicht-interaktiv) |
+| `vocr run [--retry]` | bereite Tasks (erneut) ausführen |
+| `vocr status` / `show T1` / `diff T1` | Zustand, Details mit Review, Diff |
+| `vocr promote [T1]` | accepted Tasks lokal mergen (mit Bestätigung, kein Push) |
+| `vocr abort T1` / `clean` | Task verwerfen / Worktrees aufräumen |
+| `vocr usage` | Token-Verbrauch pro Rolle und Task |
+| `vocr config [key] [value]` | Einstellungen |
+| `vocr doctor` | Git, codex, claude prüfen |
+| `vocr hosts install/status/remove` | MCP-Eintrag bei Codex / Claude verwalten |
+| `vocr update` | VOCR aktualisieren, Host-Einträge auffrischen |
+| `vocr --version` | Version anzeigen |
 
-## Beta-Test Im Normalmode
+## In der Codex App / Claude (Plugin)
 
-Der Reiter `Beta-Test` ist der aktuelle Standardweg fuer Regressionen. Er ist
-vertikal scrollbar und in vier Abschnitte gegliedert:
+Nach dem Installer stehen die VOCR-Tools in der Codex App, der Codex CLI,
+Claude Code und Claude Desktop bereit (Host-App neu starten). Einfach im Chat:
 
-- **Was testen?**: `Ganze Testkette` (Default; gestaffelter Core-Lauf --
-  Smoke, Safety, Workflow/Parallelitaet/Memory, Local-Assist-Mocks) oder
-  `Einzelnes Szenario / Auswahl` (Tier-Dropdown, Szenario-Dropdown mit
-  Info-Panel oder freies Szenarien-Feld, z. B. `S03,S07`).
-- **Wie ausfuehren?**: Pause-Verhalten `Nie` (Default, laeuft durch) /
-  `Nur bei Cloud-Szenarien` (sinnvoll fuer laengere Laeufe -- die 20+
-  Core-Mocks sind in Millisekunden durch, nur echte Cloud-Aufrufe kosten
-  Kontingent und verdienen eine Pause) / `Nach jedem Szenario`; dazu Tier,
-  Szenarien-Feld, Szenario-Dropdown (zeigt Tier/Haerte/Kosten/Prueft/Nutzen;
-  Kosten "kostet Kontingent" ist farblich hervorgehoben), Report-Ordner,
-  Tag, Max Cloud Tasks und die Checkboxen fuer Cloud/JSON-only/Debug/
-  Codex-Sandbox.
-- **Steuerung**: genau drei Buttons -- `Start` startet den gewaehlten Modus,
-  `Weiter` ist nur waehrend einer Pause aktiv und zeigt wobei pausiert wurde
-  (z. B. "Weiter (nach C01)"), `Stop` bricht sauber nach dem laufenden
-  Szenario ab (kein Kill mitten im Lauf).
-- **Weitere Funktionen** (sekundaer): `Update aus Git holen`
-  (`git pull --ff-only`, editable install, Bootstrap/Startskripte
-  aktualisieren), `Finale lokale Testsequenz starten` (All-in-One-Handoff vor
-  Cloud), `Szenarien anzeigen`, `Szenarien erklaeren` (Uebersichtsfenster mit
-  Code, Titel, Tier, Haerte, Kosten, Pruef- und Nutzenbeschreibung fuer jedes
-  registrierte Szenario).
+> Setze mit VOCR in diesem Repo um: ...
 
-Die finale lokale Testsequenz umfasst:
+Der Host-Agent ist dann der Visionär: Er klärt die sechs Punkte mit dir, ruft
+`vocr_vision` auf, zeigt den Plan, startet mit deiner Zustimmung `vocr_run`
+(läuft im Hintergrund), meldet den Fortschritt und ruft `vocr_promote` nur nach
+deinem ausdrücklichen OK auf. Das VOCR-Gate entscheidet, nicht der Agent.
 
-- Update/Install-Refresh
-- Syntax-Check
-- komplette Unit-Tests
-- ChatGPT/Codex Login-Status
-- LM-Studio-Erreichbarkeit
-- empfohlenen Core-Beta-Lauf
-- finale gestaffelte Core-Kette
-- Local-Live-Szenarien S21/S22 gegen das bereits laufende LM Studio
-- optional harte Cloud-E2E-Gates C00/C01/C02/C03/C05/C06
+Wege, VOCR einzutragen:
 
-S21/S22 laden, starten oder downloaden kein Modell. Sie pruefen nur `/models`
-und eine kleine `/chat/completions`-Anfrage gegen ein bereits sichtbares Modell.
-Cloud bleibt opt-in ueber die Cloud-Checkbox. Messfaelle C04/C07 laufen bewusst
-einzeln, weil sie Kontingent verbrauchen und Zahlen liefern.
+1. **Empfohlen:** `vocr hosts install` (macht der Installer). Trägt den
+   absoluten Pfad von `vocr` ein, funktioniert also auch, wenn die App einen
+   anderen `PATH` sieht. Optionen: `--no-codex`, `--no-claude-code`,
+   `--no-claude-desktop`; Standard sind alle erkannten Hosts. Jede Änderung
+   ist idempotent und legt vorher eine `.vocr-bak`-Sicherung an.
+2. **Alternative:** als Plugin aus diesem Repo (es ist zugleich Marketplace,
+   siehe [`plugin/vocr/README.md`](plugin/vocr/README.md)), z. B. in Claude Code:
+   `/plugin marketplace add JeansBraindead/Codex-VOCR` und
+   `/plugin install vocr@vocr`. Das Plugin braucht `vocr` im `PATH`.
 
-CLI:
+MCP-Tools: `vocr_init`, `vocr_vision`, `vocr_run`, `vocr_status`, `vocr_show`,
+`vocr_diff`, `vocr_promote`, `vocr_abort`, `vocr_log`, `vocr_context`
+(alle mit `repo_path`).
 
-```powershell
-vocr beta
-vocr beta --only S03,S07
-vocr beta --only S21,S22 --tier local
-vocr beta --only C00,C01,C02,C03,C05,C06 --allow-cloud --max-cloud-tasks 6
-vocr beta --tier all --allow-cloud
-```
+## Nachträglich in ein bestehendes Projekt einbauen
 
-Aktueller gruen verifizierter Handoff:
-[docs/beta/sessions/2026-07-16-jeenz-normalmode.md](docs/beta/sessions/2026-07-16-jeenz-normalmode.md)
-
-Naechste Testzyklen:
-[docs/BETA_TEST_CYCLES_L_C_S.md](docs/BETA_TEST_CYCLES_L_C_S.md)
+- **Shell:** `cd projekt && vocr init`. Ist der Ordner noch kein Git-Repo,
+  fragt VOCR nach (`vocr init --git --commit` ohne Rückfrage).
+- **Plugin:** einfach benutzen; VOCR richtet sich beim ersten Tool-Aufruf im
+  Projekt selbst ein. Oder fest ins Projekt eintragen:
+  `vocr hosts install --project .` schreibt `.codex/config.toml`, `.mcp.json`
+  (Claude Code), die Skills unter `.codex/skills` / `.claude/skills` und einen
+  markierten VOCR-Abschnitt in `AGENTS.md`. Entfernen: `vocr hosts remove --project .`
+  Hinweis: Die Projektdateien enthalten absolute Pfade dieses Rechners.
 
 ## Ablauf
 
 ```mermaid
-flowchart TD
-    U["User beschreibt Ziel"] --> V["Visionaer klaert Auftrag"]
-    V --> G{"Pflichtpunkte klar?"}
-    G -- "Nein" --> Q["Gezielte Rueckfrage"]
-    Q --> V
-    G -- "Ja" --> O["Organizer erzeugt Tasks"]
-    O --> A["Worker-Advisor bewertet Parallelitaet"]
-    A --> D["Dispatch in isolierte Worktrees"]
-    D --> W["Worker arbeiten im Scope"]
-    W --> C["Checks, ScopeGuard, Secret-Scan"]
-    C --> R["Review"]
-    R -- "needs_changes" --> W
-    R -- "accepted" --> P["Promote / Ship"]
+flowchart LR
+    V[Vision<br/>6 Punkte klären] --> O[Organize<br/>Tasks planen]
+    O --> C[Code<br/>Worker im Worktree]
+    C --> G{Gates<br/>Exit, Diff, Scope,<br/>Secrets, Checks}
+    G -- ok --> R{KI-Review}
+    G -- nein --> C
+    R -- needs_changes --> C
+    R -- accepted --> P[Promote<br/>lokaler Merge nach OK]
 ```
 
-Der Visionaer startet keine Planung, solange Ziel, Arbeitsbereich,
-Akzeptanzkriterien, Verifikation, Nicht-Ziele oder Ausfuehrungsgrenzen unklar
-sind. Im Normalmode sieht der User keine technischen Clarification-IDs.
+Task-Zustände: `planned → running → accepted | needs_changes | blocked →
+promoted | aborted`.
 
-## Parallelitaet
+## Gates
 
-VOCR kann Worker parallel vorbereiten und ausfuehren, wenn Scope-Claims keine
-Konflikte zeigen. Der Visionaer zeigt Worker-Optionen mit grobem Speedup,
-Token-/Kontext-Overhead, Konfliktrisiko und Empfehlung.
+Ein Task ist nur `accepted`, wenn **alle** harten Gates grün sind **und** das
+KI-Review zustimmt:
 
-Die Empfehlung ist nicht hardcoded. Bewertet werden:
+1. Worker-Exitcode ok und Diff nicht leer.
+2. Scope: jede geänderte Datei liegt im Arbeitsbereich (Globs); `.git`,
+   `.vocr` usw. sind tabu.
+3. Secret-Scan des Diffs (plus `gitleaks`, falls installiert).
+4. Checks aus deiner Verifikation (nur Befehle, die du selbst genannt hast).
+5. KI-Review (Reviewer `auto` = der jeweils andere Provider, falls installiert).
 
-- dependency-freie Tasks
-- Scope-Claim-Kompatibilitaet
-- Scope-Breite
-- Testlast
-- Context-Pack-Groesse
-- Reviewlast
-- geschaetzter Token-/Kontext-Overhead
+Promote merged lokal (`--no-ff`, kein Push), nur bei accepted Review, dessen
+geprüfter Commit exakt dem Branch-Kopf entspricht, und nur mit deiner
+Bestätigung. Hat sich die Basis bewegt, laufen die Checks nach dem Merge erneut.
 
-Der Organizer gibt Tasks in einer Gruppe nicht mehr pauschal denselben
-Arbeitsbereich. Ein Task kann im Tasks-Abschnitt einen expliziten Scope
-bekommen (`Task-Titel @ pfad/glob`); ohne diese Syntax matcht der Organizer
-Titel-Tokens gegen den Arbeitsbereich und die Graph-Pfade und weist die
-passende Teilmenge zu. Kein Match faellt zurueck auf den vollen
-Arbeitsbereich. Ueberlappende Tasks in derselben Gruppe werden anschliessend
-per Claim-Konflikt-Pruefung in getrennte Sub-Wellen sortiert, damit nur echte
-disjunkte Tasks als parallel bereit gelten.
+## Token-Sparer
 
-Im Expertpfad fuehrt `vocr work-ready` claim-disjunkte Wellen parallel aus,
-wenn `VOCR_PARALLEL_WORKERS>1` gesetzt ist. Claims sind Koordination, kein
-Security-Feature.
+- Worker-Prompt ist für jeden Task und Retry byte-identisch (Prompt-Cache);
+  Auftrag und Kontext liegen als Dateien im Worktree (`.vocr/VOCR_TASK.json`,
+  `VOCR_TASK.md`, `CONTEXT_PACK.txt`, `scope.json`).
+- Repo-Graph mit BM25-Ranking und Symbol-Spans: Worker bekommen die relevanten
+  Codezeilen statt das Repo zu durchsuchen.
+- Projekt-Memory aus akzeptierten Reviews.
+- Strukturierte Aufträge (`Ziel: ... Arbeitsbereich: ...`) sparen die
+  Klärungs-Aufrufe; ein Abschnitt `Tasks:` spart sogar den Planer.
+- Retry bekommt nur destillierte Fehlerausgabe.
+- Claim-disjunkte Tasks laufen parallel.
 
-## Context-Pack Und Telemetrie
+## Einstellungen
 
-Context-Packs zeigen fuer Top-Treffer nicht nur Dateiname und Summary,
-sondern (gedeckelt, budgetiert) die echten Symbol-Zeilen aus der Datei --
-Worker brauchen dadurch bei kleinen Tasks oft keinen eigenen File-Read mehr.
-Die Query-Suche filtert deutsche/englische Fuellwoerter und bevorzugt
-Identifier- und Pfad-Tokens gegenueber generischen Prosawoertern.
+`vocr config <key> <value>` schreibt `.vocr/config.json`; pro Shell überschreibt
+`VOCR_<KEY>` (z. B. `VOCR_WORKERS=2`).
 
-Telemetrie nutzt echte Token-Usage aus der Codex-CLI-Ausgabe, wenn verfuegbar;
-sonst faellt sie auf eine Schaetzung zurueck, die im Contract-Modus auch
-Contract-JSON und Context-Pack mitzaehlt (das, was der Worker tatsaechlich
-von Platte liest).
+| Key | Standard | Bedeutung |
+|---|---|---|
+| `provider` | `codex` | Planer + Worker: `codex` oder `claude` |
+| `reviewer` | `auto` | `auto` (anderer Provider, falls installiert), `codex`, `claude` |
+| `workers` | `0` | parallele Worker, 0 = auto (max. 3) |
+| `max_retries` | `2` | automatische Nachbesserungen pro Task |
+| `timeout` | `3600` | Sekunden pro Worker-Lauf |
+| `check_timeout` | `600` | Sekunden pro Check-Befehl |
+| `sandbox` | `workspace-write` | Codex-Sandbox; `danger-full-access` nur bewusst |
+| `approve_all` | `false` | VOCR-interne Bestätigungen überspringen (Promote bleibt review-gated) |
+| `baseline_checks` | `true` | Checks vorab auf der Basis laufen lassen (bestehende Fehler erkennen) |
+| `project_memory` | `true` | Notizen aus akzeptierten Reviews nutzen |
+| `context_files` | `12` | Dateien im Context-Pack |
+| `context_span_tokens` | `900` | Budget für eingebettete Codezeilen |
+| `codex_command` / `claude_command` | leer | expliziter Pfad zur CLI (sonst `PATH`) |
+| `codex_model` / `claude_model` | leer | Modell der jeweiligen CLI (sonst deren Standard) |
+| `claude_allow_bash` | `false` | Claude-Worker dürfen Bash nutzen |
 
-## Sicherheit
+## Fehlerbehebung
 
-- Keine Tasks aus Annahmen: fehlende Information bleibt Rueckfrage.
-- Worker arbeiten in isolierten Git-Worktrees.
-- ScopeGuard blockiert Aenderungen ausserhalb erlaubter Globs.
-- Secret-Scanning blockiert verdaechtige Diffs vor Commit.
-- Review entscheidet `accepted`, `needs_changes` oder `blocked`.
-- Promote/Ship bleibt review-gated.
-- Local Assist verarbeitet nur trusted Titel/Ziele und bleibt nicht-autoritativ.
-- Untrusted Repo-Content kann den `<VOCR_UNTRUSTED_CONTEXT>`-Marker nicht
-  durch einen eingebetteten Schluss-Marker verlassen; Repo-Inhalte im Pack
-  werden vor dem Einbetten neutralisiert.
+- **`vocr` nicht gefunden:** neues Terminal öffnen (der Installer hat den
+  `PATH` per `uv tool update-shell` erweitert) oder `uv tool dir --bin` zum
+  `PATH` hinzufügen.
+- **`codex` nicht gefunden / VOCR findet die CLI nicht:** `npm i -g @openai/codex`;
+  oder Pfad setzen: `vocr config codex_command "C:\Pfad\zu\codex.cmd"`.
+  Python muss nicht im `PATH` sein, uv bringt es mit.
+- **Codex nicht angemeldet:** `codex login` (ChatGPT-Konto).
+- **Plugin-Tools fehlen in der App:** `vocr hosts status`, dann
+  `vocr hosts install` und die App neu starten.
+- **Hintergrund-Lauf (Plugin):** Log in `.vocr/run.log`, in der Shell
+  `vocr status`. Abgebrochene Läufe räumt der nächste `vocr run` auf.
+- **Kein Git-Repo / kein Commit:** `vocr init --git --commit`.
 
-Mehr dazu: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
+Mehr: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Modelle Und Auth
-
-Standardpfad:
-
-```powershell
-codex login
-```
-
-Expert-/API-Key-Konfiguration:
-
-```powershell
-vocr auth status
-vocr auth codex-key
-vocr auth lmstudio-key --model "gpt-oss-20b"
-vocr model status
-vocr model off
-```
-
-LM Studio kann fuer Local-Live-Beta-Smokes und lokale Assistenz genutzt werden.
-Codex-Worker, Scope, Review und Promote bleiben die Sicherheitslinie.
-
-## Wichtige Flags
-
-| Flag | Default | Wirkung |
-| --- | --- | --- |
-| `VOCR_PROMPT_MODE` | `legacy` | `contract` trennt JSON-Contract, Scope-Policy und untrusted Context. |
-| `VOCR_REQUIRE_CHECKS` | `off` | `warn`/`block` fuer Akzeptanzkriterien ohne automatischen Check. |
-| `VOCR_BASELINE_CHECKS` | aus | Fuehrt bekannte Checks vor Dispatch aus und schreibt Status in den Contract. |
-| `VOCR_TOKEN_BUDGET_MODE` | `off` | `warn`/`block` fuer teure Auto-Fix-Retries. |
-| `VOCR_EMBED_RETRIEVAL` | aus | Mischt Embeddings in Context-Ranking. |
-| `VOCR_LOCAL_ASSIST` | aus | Lokale Query-Expansion aus trusted Titel/Ziel. |
-| `VOCR_PARALLEL_WORKERS` | `1` | Expertpfad: parallele claim-disjunkte `work-ready`-Wellen. |
-| `VOCR_PROJECT_MEMORY` | aus | Project Memory aus accepted Reviews als untrusted Context. |
-
-## Expert-Kommandos
-
-Der normale Flow bleibt `vocr start`. Expertkommandos sind fuer Inspektion,
-Reparatur und manuelle Steuerung:
-
-```powershell
-vocr doctor
-vocr test
-vocr beta --list
-vocr graphify
-vocr context "query" --limit 10
-vocr ask "Ziel: ... Arbeitsbereich: ... Akzeptanz: ... Verifikation: ... Nicht-Ziele: ... Ausfuehrung: ..." --go
-vocr dispatch-ready
-vocr work-ready --fix
-vocr claims list
-vocr claims release <task-id>
-vocr review <task-id> --decision accepted --summary "Manual review passed"
-vocr ship <task-id> --preview
-vocr usage
-vocr learn
-vocr compact --keep-last 200
-vocr secrets scan
-```
-
-Mehr Details: [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md)
-
-## Speicherorte
-
-| Pfad | Inhalt |
-| --- | --- |
-| `.vocr/ledger.jsonl` | Append-only Workflow-Events, Slices, Tasks, Reviews und Claims. |
-| `.vocr/graph.json` | Tokenarme Graphify-Repo-Karte. |
-| `.vocr/learning.json` | Lokale Review-/Telemetry-Signale. |
-| `.vocr/project_memory.jsonl` | Optionales Projektgedaechtnis aus accepted Reviews. |
-| `.vocr/archive/` | Kompaktierte alte Ledger-Segmente. |
-| `<repo>.vocr-worktrees/` | Isolierte Task-Worktrees neben dem Repo. |
-| `beta_reports/` | Lokale Beta-Testberichte. |
-
-## Tests
-
-```powershell
-.\.venv\Scripts\python.exe -m compileall src
-.\.venv\Scripts\python.exe -m unittest discover -s tests
-vocr beta --tier core
-```
-
-## Doku
-
-- [Installation](docs/INSTALLATION.md)
-- [Beta Testing](docs/BETA_TESTING.md)
-- [Testing](docs/TESTING.md)
-- [Normalmode-Oberflaeche](docs/NORMAL_MODE_SURFACE.md)
-- [Threat Model](docs/THREAT_MODEL.md)
-- [CLI Reference](docs/CLI_REFERENCE.md)
-- [Roadmap](docs/VOCR_Roadmap.md)
+Lizenz: MIT.

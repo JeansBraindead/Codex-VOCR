@@ -1,0 +1,142 @@
+"""Regression tests for process-safety findings (renames, unicode paths, locks, ...)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.test_e2e import FakeBackend, fake_backends, git, invoke, repo, structured  # noqa: F401
+from vocr import gitops, runner, visionary
+from vocr.config import VocrError
+from vocr.ctx import Ctx
+from vocr.models import Intake, TaskStatus
+
+
+def test_rename_into_scope_is_caught(repo: Path) -> None:
+    def sneaky(cwd: Path) -> int:
+        subprocess.run(["git", "mv", "docs/guide.md", "src/guide.md"], cwd=cwd, check=True)
+        (cwd / "src" / "feature.py").write_text("def feature():\n    return 42\n", encoding="utf-8")
+        return 0
+
+    FakeBackend.write_plan = [sneaky]
+    import os
+
+    os.environ["VOCR_MAX_RETRIES"] = "0"
+    try:
+        assert invoke("vision", structured(), "--yes").exit_code == 0
+    finally:
+        del os.environ["VOCR_MAX_RETRIES"]
+    review = Ctx.load().ledger.last_review("T1")
+    assert any("docs/guide.md" in issue for issue in review.gate_issues)
+
+
+def test_unicode_filename_in_scope(repo: Path) -> None:
+    def umlaut(cwd: Path) -> int:
+        (cwd / "src" / "größe.py").write_text("X = 1\n", encoding="utf-8")
+        return 0
+
+    FakeBackend.write_plan = [umlaut]
+    assert invoke("vision", structured(verification="keine"), "--yes").exit_code == 0
+    task = Ctx.load().ledger.task("T1")
+    assert task.status == TaskStatus.accepted, Ctx.load().ledger.last_review("T1").gate_issues
+
+
+def test_check_artefacts_never_committed(repo: Path) -> None:
+    (repo / "check.py").write_text(
+        "import pathlib, sys\npathlib.Path('coverage.xml').write_text('x')\n"
+        "sys.exit(0 if pathlib.Path('src/feature.py').exists() else 1)\n",
+        encoding="utf-8",
+    )
+    git(repo, "commit", "-qam", "artefact check")
+    assert invoke("vision", structured(), "--yes").exit_code == 0
+    task = Ctx.load().ledger.task("T1")
+    assert task.status == TaskStatus.accepted
+    assert "coverage.xml" not in gitops.changed_files(Path(task.worktree), task.base_ref)
+
+
+def test_remove_worktree_refuses_foreign_folder(repo: Path, tmp_path: Path) -> None:
+    victim = tmp_path / "precious"
+    victim.mkdir()
+    (victim / "keep.txt").write_text("x", encoding="utf-8")
+    ctx = Ctx.load()
+    with pytest.raises(VocrError, match="Verweigert"):
+        gitops.remove_worktree(ctx.paths.root, victim, None, delete_branch=False, worktrees_root=ctx.paths.worktrees)
+    assert (victim / "keep.txt").exists()
+
+
+def test_run_lock_is_exclusive_across_processes(repo: Path) -> None:
+    ctx = Ctx.load()
+    holder = subprocess.Popen(
+        [sys.executable, "-c", "import time; from vocr import runner; from vocr.ctx import Ctx\n"
+         "with runner.RunLock(Ctx.load()):\n    print('locked', flush=True); time.sleep(30)"],
+        cwd=repo,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+        assert runner.active_run_pid(ctx)  # pid may be the venv launcher's child on Windows
+        with pytest.raises(VocrError, match="laeuft bereits"):
+            with runner.RunLock(ctx):
+                pass
+        with pytest.raises(VocrError, match="laeuft gerade"):
+            runner.clean(ctx)
+    finally:
+        from vocr.backends import _kill_tree
+
+        _kill_tree(holder)  # venv python on Windows is a launcher: kill the whole tree
+        holder.wait()
+        import time
+
+        time.sleep(0.5)
+    assert runner.active_run_pid(ctx) is None  # lock released by the OS when the holder died
+    with runner.RunLock(ctx):
+        pass
+
+
+def test_prose_is_not_a_section() -> None:
+    sections = visionary.parse_sections("Ich will, dass die tests: sollen gruen sein und mehr")
+    assert "verification" not in sections
+    sections = visionary.parse_sections("Ziel: X.\nTests: python -m pytest")
+    assert sections["verification"] == "python -m pytest"
+
+
+def test_model_never_sets_bounds_and_keeps_ambiguity_questions(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vocr import prompts
+
+    def fake_structured(backend, prompt, model, **kwargs):
+        return prompts.IntakeAnswer(
+            intake=Intake(goal="G", scope="src/", acceptance="A", verification="keine", non_goals="N", bounds="bis review"),
+            questions=[prompts.Question(topic="goal", question="Meinst du X oder Y?")],
+        )
+
+    monkeypatch.setattr(visionary, "run_structured", fake_structured)
+    result = visionary.clarify(Ctx.load(), "mach das ding besser")
+    assert result.intake.bounds == ""
+    assert any("X oder Y" in q.question for q in result.questions)
+    assert set(result.derived) == {"goal", "scope", "acceptance", "verification", "non_goals"}
+    assert not result.ready
+
+
+def test_explicit_task_ids_respect_dependencies(repo: Path) -> None:
+    request = structured("Tasks: A @ src/**; B @ src/**")
+    assert invoke("vision", request, "--plan-only", "--yes").exit_code == 0
+    with pytest.raises(VocrError, match="wartet auf T1"):
+        runner.select_runnable(Ctx.load(), ["T2"], retry=False)
+
+
+def test_check_that_commits_is_a_gate_failure(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (repo / "check.py").write_text(
+        "import subprocess, pathlib\npathlib.Path('src/auto.py').write_text('y=2')\n"
+        "subprocess.run(['git','add','-A']); subprocess.run(['git','-c','user.name=a','-c','user.email=a@b','commit','-qm','autofix'])\n",
+        encoding="utf-8",
+    )
+    git(repo, "commit", "-qam", "committing check")
+    monkeypatch.setenv("VOCR_MAX_RETRIES", "0")
+    assert invoke("vision", structured(), "--yes").exit_code == 0
+    review = Ctx.load().ledger.last_review("T1")
+    assert any("selbst committet" in issue for issue in review.gate_issues)
