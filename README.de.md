@@ -233,12 +233,36 @@ was pro Rolle aktiv ist. Im Plugin: `vocr_run` mit `cost_mode`.
 
 ## Benchmark
 
-Vergleich des Token-Verbrauchs zwischen `isolation normal` und `isolation strict`
-an denselben Aufgaben.
+Lohnt sich die strikte Isolation? Gemessen, nicht angenommen.
 
-<p align="center"><img src="docs/assets/benchmark.svg" alt="Benchmark: Token-Verbrauch normal gegenüber strict" width="820"></p>
+<p align="center"><img src="docs/assets/benchmark.svg" alt="Strikt gegenüber normal, normal = 100: Worker-Input 81, Runden 77, Laufzeit 77, ungecachter Input 128, kostengewichteter Input 109" width="820"></p>
 
-<!-- BENCHMARK_RESULTS -->
+Aufbau: VOCRs eigener Code, sieben kleine echte Aufgaben (Funktion ergänzen,
+Events zählen, Tokens filtern, neuen Token-Typ schwärzen, Secret-Scan
+erweitern, ...), Claude Haiku als Worker und Reviewer, ein Retry, ein Lauf pro
+Modus. Verglichen werden die fünf Aufgaben, die beide Modi im ersten Versuch
+akzeptiert haben.
+
+| | normal | strict | |
+|---|---:|---:|---:|
+| Worker-Input-Tokens | 477.244 | 386.977 | −19 % |
+| davon ungecacht | 76.450 | 98.079 | +28 % |
+| Modell-Runden | 35 | 27 | −23 % |
+| Laufzeit | 184 s | 142 s | −23 % |
+| Im ersten Versuch akzeptiert | 5/5 | 5/5 | |
+| Lesezugriffe außerhalb des Slice | 1 | 0 | |
+
+**Einordnung:** Strikt gibt dem Worker weniger zu lesen und braucht weniger
+Runden, bei gleicher Qualität. Aber jeder abgeschottete Arbeitsordner ist neu,
+deshalb kommt weniger aus dem Prompt-Cache; nach Cache-Preis gewichtet kostet
+strikt etwa 9 % mehr. Darum bleibt `normal` der Standard: `strict` lohnt sich,
+wenn Kontextgröße oder Tempo wichtiger sind als Kosten. Ein Lauf, kleine
+Stichprobe - die Zahlen zeigen eine Richtung, keine Garantie.
+
+Der Benchmark hat außerdem drei Fehler gefunden, die in dieser Version behoben
+sind: Slices konnten die eigentliche Zieldatei verfehlen, ein Worker ohne Shell
+meldete „blockiert“ für Arbeit, die VOCR selbst prüft, und das Secret-Gate ließ
+einem Worker keinen Weg, ein Test-Token zu schreiben.
 
 ## Einstellungen
 

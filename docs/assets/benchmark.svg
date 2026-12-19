@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 410" width="880" height="410" role="img" aria-labelledby="t d">
+  <title id="t">Benchmark: strict vs normal isolation</title>
+  <desc id="d">Strict isolation relative to normal isolation (normal = 100) on five tasks that both modes accepted on the first try, Claude Haiku, one run each. Total worker input 81, turns 77, wall time 77, uncached input 128, cost-weighted input 109.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+    .bar { fill: #257de0; }
+    .ink { fill: #191919; } .muted { fill: #666666; }
+    .grid { stroke: #e6e9ed; stroke-width: 1; } .ref { stroke: #191919; stroke-width: 1.5; stroke-dasharray: 4 3; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; } .bar { fill: #338ced; }
+      .ink { fill: #efefef; } .muted { fill: #9c9c9c; }
+      .grid { stroke: #21262d; } .ref { stroke: #efefef; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="879" height="409" rx="14"/>
+  <text class="ink" x="24" y="38" font-size="17" font-weight="700">Strict vs normal isolation (normal = 100)</text>
+  <text class="muted" x="24" y="60" font-size="12">5 tasks accepted on the first try in both modes · Claude Haiku as worker and reviewer · one run each, small sample</text>
+  <line class="grid" x1="280.0" y1="90" x2="280.0" y2="310"/>
+  <text class="muted" x="280.0" y="328" font-size="11" text-anchor="middle">0</text>
+  <line class="grid" x1="357.1" y1="90" x2="357.1" y2="310"/>
+  <text class="muted" x="357.1" y="328" font-size="11" text-anchor="middle">20</text>
+  <line class="grid" x1="434.3" y1="90" x2="434.3" y2="310"/>
+  <text class="muted" x="434.3" y="328" font-size="11" text-anchor="middle">40</text>
+  <line class="grid" x1="511.4" y1="90" x2="511.4" y2="310"/>
+  <text class="muted" x="511.4" y="328" font-size="11" text-anchor="middle">60</text>
+  <line class="grid" x1="588.6" y1="90" x2="588.6" y2="310"/>
+  <text class="muted" x="588.6" y="328" font-size="11" text-anchor="middle">80</text>
+  <line class="grid" x1="665.7" y1="90" x2="665.7" y2="310"/>
+  <text class="muted" x="665.7" y="328" font-size="11" text-anchor="middle">100</text>
+  <line class="grid" x1="742.9" y1="90" x2="742.9" y2="310"/>
+  <text class="muted" x="742.9" y="328" font-size="11" text-anchor="middle">120</text>
+  <line class="grid" x1="820.0" y1="90" x2="820.0" y2="310"/>
+  <text class="muted" x="820.0" y="328" font-size="11" text-anchor="middle">140</text>
+  <text class="ink" x="268" y="117" font-size="13" text-anchor="end">Worker input tokens (total)</text>
+  <rect class="bar" x="280" y="100" width="312.8" height="24" rx="4"/>
+  <text class="ink" x="600.8" y="117" font-size="13" font-weight="700">81 <tspan class="muted" font-weight="400">(−19%)</tspan></text>
+  <text class="ink" x="268" y="161" font-size="13" text-anchor="end">Model round trips (turns)</text>
+  <rect class="bar" x="280" y="144" width="297.6" height="24" rx="4"/>
+  <text class="ink" x="585.6" y="161" font-size="13" font-weight="700">77 <tspan class="muted" font-weight="400">(−23%)</tspan></text>
+  <text class="ink" x="268" y="205" font-size="13" text-anchor="end">Wall time</text>
+  <rect class="bar" x="280" y="188" width="297.7" height="24" rx="4"/>
+  <text class="ink" x="585.7" y="205" font-size="13" font-weight="700">77 <tspan class="muted" font-weight="400">(−23%)</tspan></text>
+  <text class="ink" x="268" y="249" font-size="13" text-anchor="end">Uncached input tokens</text>
+  <rect class="bar" x="280" y="232" width="494.8" height="24" rx="4"/>
+  <text class="ink" x="782.8" y="249" font-size="13" font-weight="700">128 <tspan class="muted" font-weight="400">(+28%)</tspan></text>
+  <text class="ink" x="268" y="293" font-size="13" text-anchor="end">Cost-weighted input*</text>
+  <rect class="bar" x="280" y="276" width="420.3" height="24" rx="4"/>
+  <text class="ink" x="708.3" y="293" font-size="13" font-weight="700">109 <tspan class="muted" font-weight="400">(+9%)</tspan></text>
+  <line class="ref" x1="665.7" y1="82" x2="665.7" y2="310"/>
+  <text class="muted" x="665.7" y="78" font-size="11" text-anchor="middle">normal</text>
+  <text class="muted" x="24" y="354" font-size="11">Lower is better. * uncached input + 10% of cached input (typical cache price). Strict saves context and turns, but each fresh workspace</text>
+  <text class="muted" x="24" y="370" font-size="11">breaks part of the prompt cache. Acceptance: 5/5 first-try in both modes; off-slice reads: normal 1, strict 0.</text>
+</svg>

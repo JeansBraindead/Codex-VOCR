@@ -253,11 +253,35 @@ what is active per role. In the plugin: `vocr_run` with `cost_mode`.
 
 ## Benchmark
 
-Token usage of `isolation normal` versus `isolation strict` on the same tasks.
+Does strict isolation pay off? Measured, not assumed.
 
-<p align="center"><img src="docs/assets/benchmark.svg" alt="Benchmark: token usage, normal versus strict isolation" width="820"></p>
+<p align="center"><img src="docs/assets/benchmark.svg" alt="Strict vs normal isolation, normal = 100: worker input 81, turns 77, wall time 77, uncached input 128, cost-weighted input 109" width="820"></p>
 
-<!-- BENCHMARK_RESULTS -->
+Setup: VOCR's own code base, seven small real tasks (add a function, count
+events, filter tokens, redact a new token type, extend the secret scan, ...),
+Claude Haiku as worker and reviewer, one retry, one run per mode. Compared are
+the five tasks both modes accepted on the first try.
+
+| | normal | strict | |
+|---|---:|---:|---:|
+| Worker input tokens | 477,244 | 386,977 | −19% |
+| of which uncached | 76,450 | 98,079 | +28% |
+| Model round trips | 35 | 27 | −23% |
+| Wall time | 184 s | 142 s | −23% |
+| Accepted on first try | 5/5 | 5/5 | |
+| Reads outside the slice | 1 | 0 | |
+
+**Reading:** strict mode gives the worker less to read and fewer turns, at the
+same quality. But every sealed workspace is new, so less of the prompt is
+served from cache; weighted by cache price, strict costs about 9% more.
+That is why `normal` stays the default: choose `strict` when context size or
+speed matters more than cost. One run on a small sample - treat the numbers
+as a direction, not a guarantee.
+
+The benchmark also found three bugs that are fixed in this release:
+slices could miss the task's own target file, a worker without shell access
+reported "blocked" for work VOCR verifies itself, and the secret gate gave a
+worker no way to write a test token.
 
 ## Settings
 
